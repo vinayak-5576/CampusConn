@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Item, ItemStatus } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
+import { getLocalDateString } from '../../lib/dateUtils';
 
 interface DsaItemRowProps {
   item: Item;
@@ -26,8 +27,8 @@ function formatStatusBadge(status: ItemStatus, completedAt?: string, startedAt?:
     try {
       const d = new Date(completedAt);
       if (isNaN(d.getTime())) return 'Done';
-      const todayStr = new Date().toISOString().split('T')[0];
-      const itemDateStr = completedAt.split('T')[0];
+      const todayStr = getLocalDateString();
+      const itemDateStr = getLocalDateString(d);
       if (todayStr === itemDateStr) {
         return 'Done Today';
       }
@@ -42,8 +43,8 @@ function formatStatusBadge(status: ItemStatus, completedAt?: string, startedAt?:
     try {
       const d = new Date(startedAt);
       if (isNaN(d.getTime())) return 'Started';
-      const todayStr = new Date().toISOString().split('T')[0];
-      const itemDateStr = startedAt.split('T')[0];
+      const todayStr = getLocalDateString();
+      const itemDateStr = getLocalDateString(d);
       if (todayStr === itemDateStr) {
         return 'Started Today';
       }
@@ -57,7 +58,7 @@ function formatStatusBadge(status: ItemStatus, completedAt?: string, startedAt?:
 }
 
 export const DsaItemRow: React.FC<DsaItemRowProps> = ({ item }) => {
-  const { data, toggleDsaItem, setDsaItemStatus, updateDsaNotes } = useAppStore();
+  const { data, toggleDsaItem, setDsaItemStatus, updateDsaNotes, logActivity } = useAppStore();
 
   const userOverride = data?.dsaItems[item.id];
   const currentStatus: ItemStatus = userOverride?.status || item.status || 'pending';
@@ -74,7 +75,39 @@ export const DsaItemRow: React.FC<DsaItemRowProps> = ({ item }) => {
     toggleDsaItem(item.id, currentStatus);
   };
 
-  const handleResourceClick = () => {
+  const handleResourceClick = (kind: 'practice' | 'video' | 'article', url?: string, label?: string) => {
+    // Automatically log exact timestamp, date, and day for watching video / reading article / opening practice
+    if (kind === 'video') {
+      logActivity({
+        area: 'DSA',
+        type: 'video_watched',
+        action: 'Watched DSA Video',
+        title: item.title,
+        subtitle: item.difficulty ? `Difficulty: ${item.difficulty}` : undefined,
+        link: url,
+        incrementActivity: true,
+      });
+    } else if (kind === 'article') {
+      logActivity({
+        area: 'DSA',
+        type: 'article_read',
+        action: 'Read DSA Article',
+        title: item.title,
+        link: url,
+        incrementActivity: false,
+      });
+    } else {
+      logActivity({
+        area: 'DSA',
+        type: 'practice_opened',
+        action: `Opened ${label || 'Practice'} Problem`,
+        title: item.title,
+        subtitle: item.difficulty ? `Difficulty: ${item.difficulty}` : undefined,
+        link: url,
+        incrementActivity: false,
+      });
+    }
+
     // Automatically transition to in_progress and record startedAt when user opens video or practice
     if (currentStatus === 'pending') {
       setDsaItemStatus(item.id, 'in_progress');
@@ -225,7 +258,7 @@ export const DsaItemRow: React.FC<DsaItemRowProps> = ({ item }) => {
                 href={item.links.practice}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handleResourceClick}
+                onClick={() => handleResourceClick('practice', item.links.practice, platform.name)}
                 className={`inline-flex items-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1 text-xs font-semibold shadow-xs transition ${platform.color}`}
                 title={item.links.practiceTitle || `Solve on ${platform.name} (marks as In Progress)`}
               >
@@ -249,9 +282,9 @@ export const DsaItemRow: React.FC<DsaItemRowProps> = ({ item }) => {
                 href={item.links.video}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handleResourceClick}
+                onClick={() => handleResourceClick('video', item.links.video)}
                 className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2 sm:px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-900/50 shadow-xs transition"
-                title="Watch video explanation (marks as In Progress)"
+                title="Watch video explanation (auto-logs activity & marks In Progress)"
               >
                 <Youtube className="h-3.5 w-3.5 text-red-600 dark:text-red-400 shrink-0" />
                 <span className="hidden md:inline">Video</span>
@@ -265,9 +298,9 @@ export const DsaItemRow: React.FC<DsaItemRowProps> = ({ item }) => {
                 href={item.links.article}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handleResourceClick}
+                onClick={() => handleResourceClick('article', item.links.article)}
                 className="inline-flex items-center gap-1 rounded-xl border border-cream-300 bg-cream-100 px-2 sm:px-2.5 py-1 text-xs font-semibold text-navy-800 hover:bg-cream-200 dark:border-navy-700 dark:bg-navy-800 dark:text-cream-200 dark:hover:bg-navy-700 shadow-xs transition"
-                title={item.links.articleTitle || 'Read editorial article (marks as In Progress)'}
+                title={item.links.articleTitle || 'Read editorial article (auto-logs activity)'}
               >
                 <FileText className="h-3.5 w-3.5 text-coral-500 shrink-0" />
                 <span className="hidden md:inline">Article</span>

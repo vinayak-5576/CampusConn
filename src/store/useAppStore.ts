@@ -8,8 +8,10 @@ import {
   DsaTrack,
   StudyCategory,
   StudySession,
+  DailyLogEntry,
 } from '../types';
-import { progressRepo } from '../lib/storage';
+import { progressRepo, NewDailyLogInput } from '../lib/storage';
+import { getLocalDateString } from '../lib/dateUtils';
 import dsaData from '../data/dsa.json';
 
 export interface TrackRecommendation {
@@ -57,6 +59,8 @@ interface AppStoreState {
   deleteApplication: (id: string) => Promise<void>;
   addStudySession: (session: Omit<StudySession, 'id' | 'createdAt'>) => Promise<void>;
   deleteStudySession: (id: string) => Promise<void>;
+  logActivity: (entry: NewDailyLogInput) => Promise<DailyLogEntry | null>;
+  deleteDailyLog: (id: string) => Promise<void>;
   toggleTheme: () => Promise<void>;
   exportData: () => Promise<string>;
   importData: (jsonStr: string) => Promise<boolean>;
@@ -85,6 +89,8 @@ interface AppStoreState {
   getTotalStudyMinutes: () => number;
   getStudyCategoryBreakdown: () => { category: StudyCategory; minutes: number; percentage: number }[];
   getRecentStudySessions: (limit?: number) => StudySession[];
+  getDailyLogs: (limit?: number) => DailyLogEntry[];
+  getTodayLogs: () => DailyLogEntry[];
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
@@ -211,6 +217,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   deleteStudySession: async (id) => {
     await progressRepo.deleteStudySession(id);
+  },
+
+  logActivity: async (entry) => {
+    return progressRepo.addDailyLog(entry);
+  },
+
+  deleteDailyLog: async (id) => {
+    await progressRepo.deleteDailyLog(id);
   },
 
   toggleTheme: async () => {
@@ -402,13 +416,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const checkDate = new Date(today);
 
     // If today hasn't had any activity, check if yesterday had activity to continue streak
-    const todayStr = checkDate.toISOString().split('T')[0];
+    const todayStr = getLocalDateString(checkDate);
     if (!logs[todayStr] || logs[todayStr] === 0) {
       checkDate.setDate(checkDate.getDate() - 1);
     }
 
     while (true) {
-      const dStr = checkDate.toISOString().split('T')[0];
+      const dStr = getLocalDateString(checkDate);
       if (logs[dStr] && logs[dStr] > 0) {
         streak++;
         checkDate.setDate(checkDate.getDate() - 1);
@@ -802,7 +816,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     for (let i = 29; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = getLocalDateString(d);
       const count = logs[dateStr] || 0;
       const dayName = d.toLocaleDateString('en-US', { weekday: 'short' });
       result.push({ date: dateStr, count, dayName });
@@ -819,7 +833,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     for (let i = 6; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = getLocalDateString(d);
       const dayName = d.toLocaleDateString('en-US', { weekday: 'short' });
       const count = logs[dateStr] || 0;
       result.push({ day: dayName, date: dateStr, count });
@@ -830,7 +844,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   getTodayStudyMinutes: () => {
     const sessions = get().data?.studySessions || [];
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
     return sessions
       .filter((s) => s.date === today)
       .reduce((acc, curr) => acc + (curr.minutes || 0), 0);
@@ -841,7 +855,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const today = new Date();
     const weekAgo = new Date();
     weekAgo.setDate(today.getDate() - 7);
-    const weekAgoStr = weekAgo.toISOString().split('T')[0];
+    const weekAgoStr = getLocalDateString(weekAgo);
 
     return sessions
       .filter((s) => s.date >= weekAgoStr)
@@ -896,5 +910,20 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return [...sessions]
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, limit);
+  },
+
+  getDailyLogs: (limit?: number) => {
+    const logs = get().data?.dailyLogs || [];
+    const sorted = [...logs].sort(
+      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    );
+    return limit !== undefined ? sorted.slice(0, limit) : sorted;
+  },
+
+  getTodayLogs: () => {
+    const today = getLocalDateString();
+    return (get().data?.dailyLogs || [])
+      .filter((l) => l.date === today)
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   },
 }));

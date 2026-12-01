@@ -8,6 +8,7 @@ import { ContinueCard } from '../components/dashboard/ContinueCard';
 import { StreakWidget } from '../components/dashboard/StreakWidget';
 import { ActivityHeatmap } from '../components/dashboard/ActivityHeatmap';
 import { StudyTimeTracker } from '../components/dashboard/StudyTimeTracker';
+import { DailyLogWidget } from '../components/dashboard/DailyLogWidget';
 import { WeeklyBarChart } from '../components/dashboard/WeeklyBarChart';
 import { useAppStore } from '../store/useAppStore';
 
@@ -66,7 +67,10 @@ export const DashboardPage: React.FC = () => {
       {/* 5. Study Hours & Focus Timer (Pomodoro + Manual Prep Logging) */}
       <StudyTimeTracker />
 
-      {/* 6. Target Internship & Hackathon Spotlight Banner */}
+      {/* 6. Daily Activity Log & Extra Prep Logger */}
+      <DailyLogWidget />
+
+      {/* 7. Target Internship & Hackathon Spotlight Banner */}
       <div className="rounded-3xl border border-cream-300/80 bg-cream-50 p-6 shadow-soft dark:border-navy-800 dark:bg-navy-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-coral-500 text-white shadow-soft">

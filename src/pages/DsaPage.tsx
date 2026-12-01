@@ -8,10 +8,12 @@ import {
   ChevronUp,
   RotateCcw,
   Download,
+  Plus,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { DsaSectionAccordion } from '../components/dsa/DsaSectionAccordion';
 import { exportProgressToCsv } from '../lib/exportUtils';
+import { LogExtraActivityModal } from '../components/activity/LogExtraActivityModal';
 
 export const DsaPage: React.FC = () => {
   const { dsaTracks, selectedTrackId, setSelectedTrackId, data } = useAppStore();
@@ -20,6 +22,7 @@ export const DsaPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'in_progress' | 'pending'>('all');
   const [hideCompleted, setHideCompleted] = useState(false);
   const [expandAllOverride, setExpandAllOverride] = useState<boolean | null>(null);
+  const [isExtraModalOpen, setIsExtraModalOpen] = useState(false);
 
   const currentTrack = dsaTracks.find((t) => t.id === selectedTrackId) || dsaTracks[0];
 
@@ -271,6 +274,17 @@ export const DsaPage: React.FC = () => {
             <Download className="h-3.5 w-3.5 text-coral-500" />
             <span>Export CSV</span>
           </button>
+
+          {/* Log Extra Question / Video */}
+          <button
+            type="button"
+            onClick={() => setIsExtraModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-coral-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-coral-600 transition shadow-xs"
+            title="Log an extra DSA question, LeetCode daily, or YouTube video not in this list"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Log Extra</span>
+          </button>
         </div>
       </div>
 
@@ -339,6 +353,11 @@ export const DsaPage: React.FC = () => {
           );
         })}
       </div>
+
+      <LogExtraActivityModal
+        isOpen={isExtraModalOpen}
+        onClose={() => setIsExtraModalOpen(false)}
+      />
     </div>
   );
 };

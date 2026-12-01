@@ -1,10 +1,66 @@
 import * as XLSX from 'xlsx';
 import { AppStateData, DsaTrack } from '../types';
+import { getLocalDateString } from './dateUtils';
 
 export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[]) {
   const wb = XLSX.utils.book_new();
 
-  // 1. DSA Practice Sheet
+  // 1. Daily Activity Log Sheet (Timestamped Date, Day, Time + Manual Extra Learning)
+  const sortedDailyLogs = [...(data.dailyLogs || [])].sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+  );
+
+  const activityRows = sortedDailyLogs.map((log) => ({
+    Date: log.date,
+    Day: log.day,
+    Time: log.time,
+    Area: log.area,
+    'Activity Type': log.type,
+    Action: log.action,
+    'Title / Topic': log.title,
+    'Source / Section': log.subtitle || '',
+    Link: log.link || '',
+    Notes: log.notes || '',
+    'Entry Mode': log.isManual ? 'Manual (Extra)' : 'Auto-Tracked',
+    'ISO Timestamp': log.timestamp,
+  }));
+
+  const wsActivity =
+    activityRows.length > 0
+      ? XLSX.utils.json_to_sheet(activityRows)
+      : XLSX.utils.aoa_to_sheet([
+          [
+            'Date',
+            'Day',
+            'Time',
+            'Area',
+            'Activity Type',
+            'Action',
+            'Title / Topic',
+            'Source / Section',
+            'Link',
+            'Notes',
+            'Entry Mode',
+            'ISO Timestamp',
+          ],
+        ]);
+  wsActivity['!cols'] = [
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 11 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 26 },
+    { wch: 38 },
+    { wch: 28 },
+    { wch: 36 },
+    { wch: 32 },
+    { wch: 15 },
+    { wch: 25 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsActivity, 'Daily Activity Log');
+
+  // 2. DSA Practice Sheet
   const dsaRows: Array<{
     Track: string;
     Section: string;
@@ -54,7 +110,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
   const wsDsa = XLSX.utils.json_to_sheet(dsaRows);
   XLSX.utils.book_append_sheet(wb, wsDsa, 'DSA Problems');
 
-  // 2. Development Roadmap Sheet
+  // 3. Development Roadmap Sheet
   const devMilestones = Object.values(data.milestones || {})
     .filter((m) => m.areaId === 'development')
     .sort((a, b) => a.order - b.order);
@@ -63,6 +119,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
     Milestone: string;
     Concept: string;
     Completed: string;
+    'Completed Date': string;
     'Tech Stack': string;
   }> = [];
 
@@ -72,6 +129,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
         Milestone: `M${m.order}: ${m.title}`,
         Concept: c.label,
         Completed: c.done ? 'YES' : 'NO',
+        'Completed Date': c.completedAt || (c.done ? 'Completed' : ''),
         'Tech Stack': m.stack.join(', '),
       });
     });
@@ -80,7 +138,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
   const wsDev = XLSX.utils.json_to_sheet(devRows);
   XLSX.utils.book_append_sheet(wb, wsDev, 'Development');
 
-  // 3. AI & Tools Sheet
+  // 4. AI & Tools Sheet
   const aiMilestones = Object.values(data.milestones || {})
     .filter((m) => m.areaId === 'ai-tools')
     .sort((a, b) => a.order - b.order);
@@ -89,6 +147,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
     Milestone: string;
     Concept: string;
     Completed: string;
+    'Completed Date': string;
     'Tech Stack': string;
   }> = [];
 
@@ -98,6 +157,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
         Milestone: `M${m.order}: ${m.title}`,
         Concept: c.label,
         Completed: c.done ? 'YES' : 'NO',
+        'Completed Date': c.completedAt || (c.done ? 'Completed' : ''),
         'Tech Stack': m.stack.join(', '),
       });
     });
@@ -106,7 +166,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
   const wsAi = XLSX.utils.json_to_sheet(aiRows);
   XLSX.utils.book_append_sheet(wb, wsAi, 'AI Tools');
 
-  // 4. Study Sessions Sheet
+  // 5. Study Sessions Sheet
   const sessions = data.studySessions || [];
   const sessionRows = sessions.map((s) => ({
     Date: s.date,
@@ -119,7 +179,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
   const wsStudy = XLSX.utils.json_to_sheet(sessionRows);
   XLSX.utils.book_append_sheet(wb, wsStudy, 'Study Hours');
 
-  // 5. CS Fundamentals Sheet
+  // 6. CS Fundamentals Sheet
   const csTopics = data.csFundTopics || [];
   const csRows = csTopics.map((t) => ({
     Category: t.category,
@@ -131,7 +191,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
   const wsCs = XLSX.utils.json_to_sheet(csRows);
   XLSX.utils.book_append_sheet(wb, wsCs, 'CS Fundamentals');
 
-  // 6. Internship Applications Sheet
+  // 7. Internship Applications Sheet
   const apps = data.applications || [];
   const appRows = apps.map((a) => ({
     Company: a.company,
@@ -144,7 +204,7 @@ export function exportProgressToExcel(data: AppStateData, dsaTracks: DsaTrack[])
   const wsApps = XLSX.utils.json_to_sheet(appRows);
   XLSX.utils.book_append_sheet(wb, wsApps, 'Job Applications');
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   XLSX.writeFile(wb, `placement-prep-tracker-${today}.xlsx`);
 }
 
@@ -155,11 +215,32 @@ export function exportProgressToCsv(data: AppStateData, dsaTracks: DsaTrack[]) {
     'Item / Problem': string;
     Type: string;
     Status: string;
-    'Completed Date': string;
-    'Started Date': string;
+    Date: string;
+    Day: string;
+    Time: string;
+    'Completed / Started Info': string;
     'Practice / Video Link': string;
     'Details / Notes': string;
   }> = [];
+
+  // Daily Activity Log entries (newest first)
+  [...(data.dailyLogs || [])]
+    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+    .forEach((log) => {
+      rows.push({
+        Area: `Activity Log (${log.area})`,
+        Section: log.subtitle || log.action,
+        'Item / Problem': log.title,
+        Type: log.isManual ? `Extra (${log.type})` : log.type,
+        Status: log.action,
+        Date: log.date,
+        Day: log.day,
+        Time: log.time,
+        'Completed / Started Info': log.timestamp,
+        'Practice / Video Link': log.link || '',
+        'Details / Notes': log.notes || '',
+      });
+    });
 
   // DSA items
   dsaTracks.forEach((track) => {
@@ -170,14 +251,17 @@ export function exportProgressToCsv(data: AppStateData, dsaTracks: DsaTrack[]) {
           const status = override?.status || item.status || 'pending';
           const completedAt = override?.completedAt || (item.status === 'completed' ? (item.completedAt || 'Excel Progress') : '');
           const startedAt = override?.startedAt || item.startedAt || '';
+          const effectiveDate = completedAt && completedAt.includes('T') ? completedAt.split('T')[0] : '';
           rows.push({
             Area: 'DSA',
             Section: `${sec.title} > ${sub.title}`,
             'Item / Problem': item.title,
             Type: item.links.isTheory ? 'Theory' : 'Problem',
             Status: status.toUpperCase(),
-            'Completed Date': completedAt,
-            'Started Date': startedAt,
+            Date: effectiveDate,
+            Day: '',
+            Time: '',
+            'Completed / Started Info': completedAt || startedAt,
             'Practice / Video Link': item.links.practice || item.links.video || item.links.article || '',
             'Details / Notes': override?.notes || item.notes || '',
           });
@@ -197,8 +281,10 @@ export function exportProgressToCsv(data: AppStateData, dsaTracks: DsaTrack[]) {
           'Item / Problem': c.label,
           Type: 'Concept',
           Status: c.done ? 'COMPLETED' : 'PENDING',
-          'Completed Date': c.done ? 'Completed' : '',
-          'Started Date': '',
+          Date: c.completedAt ? c.completedAt.split('T')[0] : '',
+          Day: '',
+          Time: '',
+          'Completed / Started Info': c.completedAt || (c.done ? 'Completed' : ''),
           'Practice / Video Link': '',
           'Details / Notes': m.stack.join(', '),
         });
@@ -216,8 +302,10 @@ export function exportProgressToCsv(data: AppStateData, dsaTracks: DsaTrack[]) {
           'Item / Problem': c.label,
           Type: 'Concept',
           Status: c.done ? 'COMPLETED' : 'PENDING',
-          'Completed Date': c.done ? 'Completed' : '',
-          'Started Date': '',
+          Date: c.completedAt ? c.completedAt.split('T')[0] : '',
+          Day: '',
+          Time: '',
+          'Completed / Started Info': c.completedAt || (c.done ? 'Completed' : ''),
           'Practice / Video Link': '',
           'Details / Notes': m.stack.join(', '),
         });
@@ -232,8 +320,10 @@ export function exportProgressToCsv(data: AppStateData, dsaTracks: DsaTrack[]) {
       'Item / Problem': `${s.category} (${s.minutes} mins)`,
       Type: 'Focus Session',
       Status: 'LOGGED',
-      'Completed Date': s.date,
-      'Started Date': s.createdAt || '',
+      Date: s.date,
+      Day: '',
+      Time: '',
+      'Completed / Started Info': s.createdAt || '',
       'Practice / Video Link': '',
       'Details / Notes': s.note || '',
     });
@@ -245,7 +335,7 @@ export function exportProgressToCsv(data: AppStateData, dsaTracks: DsaTrack[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   a.download = `placement-prep-tracker-${today}.csv`;
   a.click();
   URL.revokeObjectURL(url);

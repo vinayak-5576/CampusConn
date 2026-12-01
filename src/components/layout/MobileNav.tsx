@@ -9,6 +9,7 @@ import {
   BookOpen,
   FolderGit2,
   Briefcase,
+  History,
   Settings,
   X,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ export const MobileNav: React.FC = () => {
   ];
 
   const moreItems = [
+    { name: 'Daily Activity Log', path: '/activity', icon: History, desc: 'Timestamped log, extra DSA/videos & Excel export' },
     { name: 'Flagship Projects', path: '/projects', icon: FolderGit2, desc: 'Portfolio builds, GitHub repos & live demos' },
     { name: 'Internships & Drives', path: '/internships', icon: Briefcase, desc: '26 PDF roadmap programs & active applications' },
     { name: 'CS Fundamentals', path: '/cs-fundamentals', icon: BookOpen, desc: 'OS, DBMS, CN, OOP, LLD/HLD' },

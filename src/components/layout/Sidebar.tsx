@@ -8,6 +8,7 @@ import {
   BookOpen,
   FolderGit2,
   Briefcase,
+  History,
   Settings,
   ChevronRight,
   Target,
@@ -26,6 +27,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { name: 'Dashboard', path: '/', icon: LayoutDashboard },
+  { name: 'Daily Activity Log', path: '/activity', icon: History },
   { name: 'DSA Practice', path: '/dsa', icon: Binary, weight: '35%' },
   { name: 'Development', path: '/development', icon: Code2, weight: '25%' },
   { name: 'AI & AI Tools', path: '/ai-tools', icon: Sparkles, weight: '20%' },

@@ -8,6 +8,7 @@ import { AiToolsPage } from './pages/AiToolsPage';
 import { CsFundamentalsPage } from './pages/CsFundamentalsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { InternshipsPage } from './pages/InternshipsPage';
+import { ActivityLogPage } from './pages/ActivityLogPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 export const App: React.FC = () => {
@@ -22,6 +23,7 @@ export const App: React.FC = () => {
           <Route path="cs-fundamentals" element={<CsFundamentalsPage />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="internships" element={<InternshipsPage />} />
+          <Route path="activity" element={<ActivityLogPage />} />
           <Route path="projects-internships" element={<Navigate to="/internships" replace />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

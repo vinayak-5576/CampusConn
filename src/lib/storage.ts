@@ -6,6 +6,9 @@ import {
   JobApplication,
   DsaTrack,
   StudySession,
+  DailyLogEntry,
+  ActivityArea,
+  ActivityType,
 } from '../types';
 import dsaData from '../data/dsa.json';
 import { initialDevelopmentMilestones } from '../data/development';
@@ -14,6 +17,25 @@ import { initialCsFundTopics } from '../data/csFundamentals';
 import { initialProjects, initialApplications } from '../data/projectsAndApps';
 import { getFirebaseDb } from './firebase';
 import { doc, onSnapshot, setDoc, getDoc, Unsubscribe } from 'firebase/firestore';
+import {
+  getLocalDateString,
+  getDayName,
+  getDayNameFromYMD,
+  getFormattedTime,
+} from './dateUtils';
+
+export interface NewDailyLogInput {
+  area: ActivityArea;
+  type: ActivityType;
+  action: string;
+  title: string;
+  subtitle?: string;
+  link?: string;
+  notes?: string;
+  isManual?: boolean;
+  date?: string; // Optional YYYY-MM-DD override for manual logs
+  incrementActivity?: boolean;
+}
 
 export interface ProgressRepo {
   getAll(): Promise<AppStateData>;
@@ -33,6 +55,8 @@ export interface ProgressRepo {
   recordActivity(date?: string, countIncrement?: number): Promise<void>;
   addStudySession(session: Omit<StudySession, 'id' | 'createdAt'>): Promise<StudySession>;
   deleteStudySession(id: string): Promise<void>;
+  addDailyLog(entry: NewDailyLogInput): Promise<DailyLogEntry | null>;
+  deleteDailyLog(id: string): Promise<void>;
   exportData(): Promise<string>;
   importData(jsonString: string): Promise<boolean>;
   resetAll(): Promise<void>;
@@ -45,6 +69,94 @@ export interface ProgressRepo {
 const STORAGE_KEY = 'placement_prep_tracker_v4_tracked';
 const FIRESTORE_COLLECTION = 'placement_tracker';
 const FIRESTORE_DOC_ID = 'user_progress';
+
+// Fast lookup map for DSA items so automatic logs carry rich human-readable titles & links
+interface DsaItemMeta {
+  title: string;
+  sectionTitle: string;
+  subsectionTitle: string;
+  isTheory?: boolean;
+  practice?: string;
+  video?: string;
+  article?: string;
+}
+
+const DSA_ITEM_META_MAP: Record<string, DsaItemMeta> = {};
+(dsaData as unknown as DsaTrack[]).forEach((track) => {
+  track.sections.forEach((sec) => {
+    sec.subsections.forEach((sub) => {
+      sub.items.forEach((item) => {
+        DSA_ITEM_META_MAP[item.id] = {
+          title: item.title,
+          sectionTitle: sec.title,
+          subsectionTitle: sub.title,
+          isTheory: item.links?.isTheory,
+          practice: item.links?.practice,
+          video: item.links?.video,
+          article: item.links?.article,
+        };
+      });
+    });
+  });
+});
+
+function buildDailyLogEntry(input: NewDailyLogInput): DailyLogEntry {
+  const now = new Date();
+  const todayLocal = getLocalDateString(now);
+  const targetDate = input.date || todayLocal;
+
+  let timestampIso = now.toISOString();
+  let formattedTime = getFormattedTime(now);
+  let dayName = getDayName(now);
+
+  if (targetDate !== todayLocal) {
+    const parts = targetDate.split('-').map((n) => parseInt(n, 10));
+    if (parts.length === 3 && !parts.some(isNaN)) {
+      const customDate = new Date(
+        parts[0],
+        parts[1] - 1,
+        parts[2],
+        now.getHours(),
+        now.getMinutes(),
+        now.getSeconds()
+      );
+      timestampIso = customDate.toISOString();
+      dayName = getDayNameFromYMD(targetDate);
+      formattedTime = getFormattedTime(customDate);
+    }
+  }
+
+  return {
+    id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+    timestamp: timestampIso,
+    date: targetDate,
+    day: dayName,
+    time: formattedTime,
+    area: input.area,
+    type: input.type,
+    action: input.action,
+    title: input.title,
+    ...(input.subtitle ? { subtitle: input.subtitle } : {}),
+    ...(input.link ? { link: input.link } : {}),
+    ...(input.notes ? { notes: input.notes } : {}),
+    ...(input.isManual ? { isManual: true } : {}),
+  };
+}
+
+function isDuplicateRecentLog(existingLogs: DailyLogEntry[], input: NewDailyLogInput): boolean {
+  if (input.isManual) return false;
+  const nowMs = Date.now();
+  return existingLogs.slice(0, 8).some((log) => {
+    const ageMs = nowMs - new Date(log.timestamp).getTime();
+    return (
+      ageMs >= 0 &&
+      ageMs < 60_000 &&
+      log.type === input.type &&
+      log.title === input.title &&
+      log.action === input.action
+    );
+  });
+}
 
 export function getDefaultInitialState(): AppStateData {
   const milestonesRecord: Record<string, Milestone> = {};
@@ -81,6 +193,7 @@ export function getDefaultInitialState(): AppStateData {
     applications: initialApplications,
     activityLogs: {},
     studySessions: [],
+    dailyLogs: [],
     theme: 'light',
   };
 }
@@ -120,6 +233,7 @@ export class HybridProgressRepo implements ProgressRepo {
           ...(parsed.milestones || {}),
         },
         studySessions: parsed.studySessions || [],
+        dailyLogs: parsed.dailyLogs || [],
       };
       return state;
     } catch (e) {
@@ -188,6 +302,7 @@ export class HybridProgressRepo implements ProgressRepo {
                 ...(remoteData.milestones || {}),
               },
               studySessions: remoteData.studySessions || currentLocal.studySessions || [],
+              dailyLogs: remoteData.dailyLogs || currentLocal.dailyLogs || [],
               activityLogs: {
                 ...(currentLocal.activityLogs || {}),
                 ...(remoteData.activityLogs || {}),
@@ -251,11 +366,69 @@ export class HybridProgressRepo implements ProgressRepo {
     return this.cachedState;
   }
 
+  private withAppendedLog(
+    state: AppStateData,
+    logInput: NewDailyLogInput | null,
+    activityDelta = 0
+  ): { dailyLogs: DailyLogEntry[]; activityLogs: Record<string, number> } {
+    const currentLogs = state.dailyLogs || [];
+    const nextActivity = { ...state.activityLogs };
+
+    if (!logInput) {
+      return { dailyLogs: currentLogs, activityLogs: nextActivity };
+    }
+
+    if (isDuplicateRecentLog(currentLogs, logInput)) {
+      return { dailyLogs: currentLogs, activityLogs: nextActivity };
+    }
+
+    const entry = buildDailyLogEntry(logInput);
+    const nextLogs = [entry, ...currentLogs];
+
+    if (activityDelta > 0) {
+      nextActivity[entry.date] = (nextActivity[entry.date] || 0) + activityDelta;
+    }
+
+    return { dailyLogs: nextLogs, activityLogs: nextActivity };
+  }
+
+  async addDailyLog(input: NewDailyLogInput): Promise<DailyLogEntry | null> {
+    const state = this.cachedState;
+    const currentLogs = state.dailyLogs || [];
+    if (isDuplicateRecentLog(currentLogs, input)) {
+      return null;
+    }
+
+    const entry = buildDailyLogEntry(input);
+    const nextLogs = [entry, ...currentLogs];
+    const nextActivity = { ...state.activityLogs };
+    if (input.incrementActivity !== false) {
+      nextActivity[entry.date] = (nextActivity[entry.date] || 0) + 1;
+    }
+
+    this.saveState({
+      ...state,
+      dailyLogs: nextLogs,
+      activityLogs: nextActivity,
+    });
+    return entry;
+  }
+
+  async deleteDailyLog(id: string): Promise<void> {
+    const state = this.cachedState;
+    const nextLogs = (state.dailyLogs || []).filter((l) => l.id !== id);
+    this.saveState({
+      ...state,
+      dailyLogs: nextLogs,
+    });
+  }
+
   async updateItem(itemId: string, status: ItemStatus, notes?: string): Promise<void> {
     const state = this.cachedState;
     const existing = state.dsaItems[itemId] || { status: 'pending' };
-    const now = new Date().toISOString();
-    const today = now.split('T')[0];
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const today = getLocalDateString(nowDate);
 
     let startedAt = existing.startedAt;
     let completedAt = existing.completedAt;
@@ -284,15 +457,51 @@ export class HybridProgressRepo implements ProgressRepo {
       [itemId]: updated,
     };
 
-    const nextActivity = { ...state.activityLogs };
-    if (status === 'completed') {
-      nextActivity[today] = (nextActivity[today] || 0) + 1;
+    const meta = DSA_ITEM_META_MAP[itemId];
+    let logInput: NewDailyLogInput | null = null;
+    let activityDelta = 0;
+
+    if (status === 'completed' && existing.status !== 'completed') {
+      activityDelta = 1;
+      logInput = {
+        area: 'DSA',
+        type: meta?.isTheory ? 'video_watched' : 'dsa_solved',
+        action: meta?.isTheory ? 'Completed DSA Topic' : 'Solved DSA Problem',
+        title: meta?.title || itemId,
+        subtitle: meta ? `${meta.sectionTitle} • ${meta.subsectionTitle}` : undefined,
+        link: meta?.practice || meta?.video || meta?.article,
+        notes: updated.notes,
+      };
+    } else if (status === 'in_progress' && existing.status === 'pending') {
+      logInput = {
+        area: 'DSA',
+        type: 'dsa_started',
+        action: 'Started DSA Topic',
+        title: meta?.title || itemId,
+        subtitle: meta ? `${meta.sectionTitle} • ${meta.subsectionTitle}` : undefined,
+        link: meta?.practice || meta?.video || meta?.article,
+      };
+    } else if (notes !== undefined && notes.trim() && notes !== existing.notes) {
+      logInput = {
+        area: 'DSA',
+        type: 'other',
+        action: 'Updated DSA Note',
+        title: meta?.title || itemId,
+        subtitle: meta ? `${meta.sectionTitle} • ${meta.subsectionTitle}` : undefined,
+        notes: notes.trim(),
+      };
+    }
+
+    const { dailyLogs, activityLogs } = this.withAppendedLog(state, logInput, activityDelta);
+    if (activityDelta > 0 && !logInput) {
+      activityLogs[today] = (activityLogs[today] || 0) + activityDelta;
     }
 
     this.saveState({
       ...state,
       dsaItems: nextDsaItems,
-      activityLogs: nextActivity,
+      activityLogs,
+      dailyLogs,
     });
   }
 
@@ -301,15 +510,25 @@ export class HybridProgressRepo implements ProgressRepo {
     const milestone = state.milestones[milestoneId];
     if (!milestone) return;
 
+    const nowIso = new Date().toISOString();
+    const targetConcept = milestone.concepts.find((c) => c.id === conceptId);
     const nextConcepts = milestone.concepts.map((c) =>
-      c.id === conceptId ? { ...c, done } : c
+      c.id === conceptId ? { ...c, done, completedAt: done ? nowIso : undefined } : c
     );
 
-    const today = new Date().toISOString().split('T')[0];
-    const nextActivity = { ...state.activityLogs };
-    if (done) {
-      nextActivity[today] = (nextActivity[today] || 0) + 1;
-    }
+    const area: ActivityArea = milestone.areaId === 'development' ? 'Development' : 'AI & Tools';
+    const logInput: NewDailyLogInput | null =
+      done && targetConcept && !targetConcept.done
+        ? {
+            area,
+            type: 'concept_completed',
+            action: `Completed ${area} Topic`,
+            title: targetConcept.label,
+            subtitle: `Milestone ${milestone.order}: ${milestone.title}`,
+          }
+        : null;
+
+    const { dailyLogs, activityLogs } = this.withAppendedLog(state, logInput, done ? 1 : 0);
 
     this.saveState({
       ...state,
@@ -320,7 +539,8 @@ export class HybridProgressRepo implements ProgressRepo {
           concepts: nextConcepts,
         },
       },
-      activityLogs: nextActivity,
+      activityLogs,
+      dailyLogs,
     });
   }
 
@@ -332,11 +552,21 @@ export class HybridProgressRepo implements ProgressRepo {
     const milestone = state.milestones[milestoneId];
     if (!milestone) return;
 
-    const today = new Date().toISOString().split('T')[0];
-    const nextActivity = { ...state.activityLogs };
-    if (proofUpdate.done && !milestone.proof.done) {
-      nextActivity[today] = (nextActivity[today] || 0) + 2;
-    }
+    const nowIso = new Date().toISOString();
+    const newlyDone = proofUpdate.done && !milestone.proof.done;
+    const area: ActivityArea = milestone.areaId === 'development' ? 'Development' : 'AI & Tools';
+    const logInput: NewDailyLogInput | null = newlyDone
+      ? {
+          area,
+          type: 'proof_completed',
+          action: `Verified ${area} Proof`,
+          title: `M${milestone.order}: ${milestone.title}`,
+          subtitle: milestone.proof.description,
+          link: proofUpdate.liveUrl || proofUpdate.repoUrl || milestone.proof.liveUrl || milestone.proof.repoUrl,
+        }
+      : null;
+
+    const { dailyLogs, activityLogs } = this.withAppendedLog(state, logInput, newlyDone ? 2 : 0);
 
     this.saveState({
       ...state,
@@ -347,16 +577,19 @@ export class HybridProgressRepo implements ProgressRepo {
           proof: {
             ...milestone.proof,
             ...proofUpdate,
+            completedAt: proofUpdate.done ? milestone.proof.completedAt || nowIso : undefined,
           },
         },
       },
-      activityLogs: nextActivity,
+      activityLogs,
+      dailyLogs,
     });
   }
 
   async updateCsTopic(topicId: string, completed: boolean, notes?: string): Promise<void> {
     const state = this.cachedState;
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
+    const targetTopic = state.csFundTopics.find((t) => t.id === topicId);
     const nextTopics = state.csFundTopics.map((t) => {
       if (t.id === topicId) {
         return {
@@ -369,15 +602,25 @@ export class HybridProgressRepo implements ProgressRepo {
       return t;
     });
 
-    const nextActivity = { ...state.activityLogs };
-    if (completed) {
-      nextActivity[today] = (nextActivity[today] || 0) + 1;
-    }
+    const newlyDone = completed && targetTopic && !targetTopic.completed;
+    const logInput: NewDailyLogInput | null = newlyDone
+      ? {
+          area: 'CS Fundamentals',
+          type: 'cs_topic_completed',
+          action: 'Completed CS Fundamentals Topic',
+          title: targetTopic.title,
+          subtitle: targetTopic.category,
+          notes: notes !== undefined ? notes : targetTopic.notes,
+        }
+      : null;
+
+    const { dailyLogs, activityLogs } = this.withAppendedLog(state, logInput, newlyDone ? 1 : 0);
 
     this.saveState({
       ...state,
       csFundTopics: nextTopics,
-      activityLogs: nextActivity,
+      activityLogs,
+      dailyLogs,
     });
   }
 
@@ -387,18 +630,50 @@ export class HybridProgressRepo implements ProgressRepo {
       ...project,
       id: `proj-${Date.now()}`,
     };
+    const { dailyLogs, activityLogs } = this.withAppendedLog(
+      state,
+      {
+        area: 'Projects',
+        type: 'project_updated',
+        action: 'Added Flagship Project',
+        title: newProject.name,
+        subtitle: newProject.stack.join(', '),
+        link: newProject.link || newProject.repoUrl,
+      },
+      1
+    );
     this.saveState({
       ...state,
       projects: [newProject, ...state.projects],
+      activityLogs,
+      dailyLogs,
     });
     return newProject;
   }
 
   async updateProject(id: string, updates: Partial<ProjectItem>): Promise<void> {
     const state = this.cachedState;
+    const existing = state.projects.find((p) => p.id === id);
+    const newlyShipped = updates.status === 'Completed' && existing?.status !== 'Completed';
+    const { dailyLogs, activityLogs } = this.withAppendedLog(
+      state,
+      newlyShipped && existing
+        ? {
+            area: 'Projects',
+            type: 'project_updated',
+            action: 'Shipped Project',
+            title: updates.name || existing.name,
+            subtitle: (updates.stack || existing.stack).join(', '),
+            link: updates.link || updates.repoUrl || existing.link || existing.repoUrl,
+          }
+        : null,
+      newlyShipped ? 2 : 0
+    );
     this.saveState({
       ...state,
       projects: state.projects.map((p) => (p.id === id ? { ...p, ...updates } : p)),
+      activityLogs,
+      dailyLogs,
     });
   }
 
@@ -416,18 +691,48 @@ export class HybridProgressRepo implements ProgressRepo {
       ...app,
       id: `app-${Date.now()}`,
     };
+    const { dailyLogs, activityLogs } = this.withAppendedLog(
+      state,
+      {
+        area: 'Internships',
+        type: 'other',
+        action: `Logged Application (${newApp.status})`,
+        title: `${newApp.company} — ${newApp.role}`,
+        subtitle: newApp.location || undefined,
+        notes: newApp.notes,
+      },
+      1
+    );
     this.saveState({
       ...state,
       applications: [newApp, ...state.applications],
+      activityLogs,
+      dailyLogs,
     });
     return newApp;
   }
 
   async updateApplication(id: string, updates: Partial<JobApplication>): Promise<void> {
     const state = this.cachedState;
+    const existing = state.applications.find((a) => a.id === id);
+    const statusChanged = updates.status && existing && updates.status !== existing.status;
+    const { dailyLogs, activityLogs } = this.withAppendedLog(
+      state,
+      statusChanged
+        ? {
+            area: 'Internships',
+            type: 'other',
+            action: `Application Status → ${updates.status}`,
+            title: `${existing.company} — ${existing.role}`,
+          }
+        : null,
+      0
+    );
     this.saveState({
       ...state,
       applications: state.applications.map((a) => (a.id === id ? { ...a, ...updates } : a)),
+      activityLogs,
+      dailyLogs,
     });
   }
 
@@ -441,7 +746,7 @@ export class HybridProgressRepo implements ProgressRepo {
 
   async recordActivity(date?: string, countIncrement = 1): Promise<void> {
     const state = this.cachedState;
-    const day = date || new Date().toISOString().split('T')[0];
+    const day = date || getLocalDateString();
     const current = state.activityLogs[day] || 0;
     this.saveState({
       ...state,
@@ -462,14 +767,24 @@ export class HybridProgressRepo implements ProgressRepo {
     const currentSessions = state.studySessions || [];
     const nextSessions = [newSession, ...currentSessions];
 
-    // Automatically record activity for that day on the heatmap
-    const nextActivity = { ...state.activityLogs };
-    nextActivity[session.date] = (nextActivity[session.date] || 0) + 1;
+    const { dailyLogs, activityLogs } = this.withAppendedLog(
+      state,
+      {
+        area: 'Study Timer',
+        type: 'study_session',
+        action: `Studied ${session.category} (${session.minutes}m)`,
+        title: session.note || `${session.category} Focus Session`,
+        subtitle: `${session.minutes} minutes logged`,
+        date: session.date,
+      },
+      1
+    );
 
     this.saveState({
       ...state,
       studySessions: nextSessions,
-      activityLogs: nextActivity,
+      activityLogs,
+      dailyLogs,
     });
     return newSession;
   }
@@ -496,6 +811,7 @@ export class HybridProgressRepo implements ProgressRepo {
         ...getDefaultInitialState(),
         ...parsed,
         studySessions: parsed.studySessions || [],
+        dailyLogs: parsed.dailyLogs || [],
       };
       this.saveState(nextState);
       return true;

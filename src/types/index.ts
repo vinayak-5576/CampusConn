@@ -45,6 +45,7 @@ export interface MilestoneConcept {
   id: string;
   label: string;
   done: boolean;
+  completedAt?: string;
 }
 
 export interface MilestoneProof {
@@ -52,6 +53,7 @@ export interface MilestoneProof {
   done: boolean;
   repoUrl?: string;
   liveUrl?: string;
+  completedAt?: string;
 }
 
 export interface Milestone {
@@ -132,6 +134,48 @@ export interface StudySession {
   createdAt: string; // ISO timestamp
 }
 
+export type ActivityArea =
+  | 'DSA'
+  | 'Development'
+  | 'AI & Tools'
+  | 'CS Fundamentals'
+  | 'Projects'
+  | 'Internships'
+  | 'Study Timer'
+  | 'Extra Learning';
+
+export type ActivityType =
+  | 'dsa_solved'
+  | 'dsa_started'
+  | 'video_watched'
+  | 'article_read'
+  | 'practice_opened'
+  | 'concept_completed'
+  | 'proof_completed'
+  | 'cs_topic_completed'
+  | 'project_updated'
+  | 'study_session'
+  | 'extra_dsa'
+  | 'extra_video'
+  | 'extra_topic'
+  | 'other';
+
+export interface DailyLogEntry {
+  id: string;
+  timestamp: string; // ISO timestamp
+  date: string; // Local YYYY-MM-DD
+  day: string; // e.g. "Tuesday"
+  time: string; // e.g. "04:06 PM"
+  area: ActivityArea;
+  type: ActivityType;
+  action: string;
+  title: string;
+  subtitle?: string;
+  link?: string;
+  notes?: string;
+  isManual?: boolean;
+}
+
 export interface AppStateData {
   dsaItems: Record<string, {
     status: ItemStatus;
@@ -146,4 +190,5 @@ export interface AppStateData {
   activityLogs: Record<string, number>; // date "YYYY-MM-DD" -> count
   theme: 'light' | 'dark';
   studySessions?: StudySession[];
+  dailyLogs?: DailyLogEntry[];
 }
