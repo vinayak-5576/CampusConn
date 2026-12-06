@@ -6,14 +6,15 @@
 
 ## 1. Architecture & Stack
 
-- **App Root**: `web/` (`E:\Projects\CampusConnect\web`)
-- **Frontend**: React 18, TypeScript (strict), Vite, Tailwind CSS v3 (Navy `#14233B`, Cream `#F4EEE3`, Coral `#F2685B`, dark/light mode), React Router v6, Lucide icons
+- **Repo Root**: `E:\Projects\CampusConnect\` (`AGENTS.md`, `README.md`, `docs/`, `supabase/`, `assets/`, `web/`)
+- **App Root / Vercel Root Directory**: `web/` (`E:\Projects\CampusConnect\web`)
+- **Frontend**: React 18, TypeScript (strict), Vite, Tailwind CSS v3 (Navy `#14233B`, Cream `#F4EEE3`, Coral `#F2685B`, dark/light mode), React Router v6, Lucide icons, `tus-js-client` (chunked PDF uploads)
 - **State & Forms**:
-  - **TanStack Query**: server state (profiles, modules)
-  - **Zustand**: UI state & existing PrepTracker local store (`useAppStore`, `useTimerStore`)
+  - **TanStack Query**: server state (profiles, library, teammates)
+  - **Zustand**: UI state & PrepTracker store (`useAppStore`, `useTimerStore`, synced via `storage.ts` to Supabase `prep_progress`)
   - **Zod + React Hook Form**: form validation
 - **Backend**: Supabase (Auth, Postgres, Storage, Realtime)
-- **Hosting & Deployment**: **Deploy to Vercel right after Phase 0** (set Vercel **Root Directory** to `web`, configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, keep `web/vercel.json` SPA rewrite `"/(.*)" -> "/index.html"`).
+- **Hosting & Deployment**: Deployed on Vercel (`https://campus-conn.vercel.app`, Vercel **Root Directory** = `web`, `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, `web/vercel.json` SPA rewrite `"/(.*)" -> "/index.html"`).
 
 ---
 
@@ -63,8 +64,8 @@
 - `enforce_rvce_email` (`BEFORE INSERT ON auth.users`, `0002_domain_lock.sql`): rejects non-`@rvce.edu.in` emails.
 
 **Grants & RLS**:
-- `public.profiles`: `SELECT` (`TO authenticated`, `USING (true)`), `UPDATE` (`auth.uid() = id`).
-- `public.profile_private`: `SELECT`, `INSERT`, `UPDATE` (`TO authenticated`, strictly `user_id = auth.uid()`); `GRANT SELECT, INSERT, UPDATE ON TABLE public.profile_private TO authenticated;`.
+- `public.profiles`: `GRANT USAGE ON SCHEMA public TO authenticated;` and `GRANT SELECT, UPDATE ON TABLE public.profiles TO authenticated;` (`0003_profiles_grants.sql`). RLS: `SELECT` (`TO authenticated`, `USING (true)`), `UPDATE` (`auth.uid() = id`).
+- `public.profile_private`: `SELECT`, `INSERT`, `UPDATE` (`TO authenticated`, strictly `user_id = auth.uid()`); `GRANT SELECT, INSERT, UPDATE ON TABLE public.profile_private TO authenticated;`, `GRANT ALL ON TABLE public.profile_private TO service_role;`.
 
 ---
 
@@ -109,6 +110,7 @@ Curriculum folder tree (seeded with fixed UUIDs for Year 1 Physics Cycle, Year 1
 #### Storage Bucket `resources`
 - Private bucket (`public = false`, `file_size_limit = 10485760` bytes / 10 MB, `allowed_mime_types = ARRAY['application/pdf']`).
 - Path format: `{user_id}/{uuid}.pdf`.
+- Client validation checks `.pdf` extension, `application/pdf` MIME, `<= 10 MB`, and `%PDF-` magic header bytes; uploads stream via TUS resumable upload (`tus-js-client`, 6 MB chunks, `https://<ref>.storage.supabase.co/storage/v1/upload/resumable`).
 - `storage.objects` policies:
   - `SELECT` for `authenticated` (`bucket_id = 'resources'`, accessed via signed URLs).
   - `INSERT` for `authenticated` restricted to own `{user_id}/` folder and `.pdf` extension.
@@ -188,6 +190,7 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
 
 ## 5. Pending Migrations / Next Phases
 
-- **Phase 3**: `0008_doubts.sql`
-- **Phase 4**: `0009_marketplace.sql`
-- **Phase 5**: Notifications, moderation/admin reports, seed data, full RLS/security audit.
+- `0008`–`0009`: reserved for any Phase 0–2 patches
+- **Phase 3 (Doubt-Solving Forum)**: `0010`–`0019` (start at `0010_doubts.sql`)
+- **Phase 4 (P2P Marketplace)**: `0020`–`0029` (start at `0020_marketplace.sql`)
+- **Phase 5 (Polish & Moderation)**: `0030+` (notifications, admin moderation for `reports`, seed data, security audit)

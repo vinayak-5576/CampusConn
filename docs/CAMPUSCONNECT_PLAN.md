@@ -50,7 +50,13 @@ A multi-user platform for RVCE students. Login with college mail only (`@rvce.ed
 
 ---
 
+> **Note:** Original build plan retained for roadmap context. Implemented schemas, repo layout, and migration numbering in Sections 4, 6.2, 7, 8, and 9–11 have evolved — see [SPEC.md](./SPEC.md) and [PROJECT_STATUS.md](./PROJECT_STATUS.md) as the current source of truth.
+
+---
+
 ## 4. Repo layout (target)
+
+> *Superseded by [SPEC.md](./SPEC.md) & [PROJECT_STATUS.md](./PROJECT_STATUS.md): the repo root now separates `AGENTS.md`, `README.md`, `docs/`, `supabase/`, `assets/`, and `web/` (Vite app root & Vercel Root Directory).*
 
 ```
 / (existing cloned PrepTracker folder)
@@ -117,6 +123,8 @@ Routes:
 3. Add `.env.local` with the two `VITE_` keys. Never commit it. Never use the service-role key in frontend code.
 
 ### 6.2 Migrations
+
+> *Superseded by [SPEC.md](./SPEC.md): `0003_profiles_grants.sql` added explicit `GRANT`s, and `0007_teammates.sql` moved `email` and `phone` out of `profiles` into owner-only `profile_private` and added `looking_for_team`.*
 
 **`0001_profiles.sql`**
 
@@ -202,6 +210,8 @@ create trigger enforce_rvce_email
 
 ## 7. Phase 1: Academic Resource Library
 
+> *Superseded by [SPEC.md](./SPEC.md): split into **Phase 1a** (`0004_library.sql`, `0005_fix_year2_subjects.sql` — curriculum-as-data `subjects` tree with `subject_id`, zero seed resources, TUS PDF uploads) and **Phase 1b** (`0006_prep_progress.sql` — `prep_progress` sync + Firebase removal).*
+
 ### 7.1 Schema (`0003_library.sql`)
 
 ```
@@ -256,6 +266,8 @@ prep_progress:         user_id primary key, data jsonb, updated_at
 
 ## 8. Phase 2: Project Teammate Finder
 
+> *Superseded by [SPEC.md](./SPEC.md): implemented in `0007_teammates.sql` with `profile_private`, `looking_for_team`, column-level `UPDATE` grants on `teams`, RPC-only `team_members` & `team_requests`, paginated directory views, and 8 `SECURITY DEFINER` RPCs.*
+
 ### 8.1 Schema (`0004_teammates.sql`)
 
 ```
@@ -300,6 +312,8 @@ team_requests:   id, team_id, user_id (the student), kind (invite | request),
 
 ## 9. Phase 3: Doubt-Solving Forum
 
+> *Migration range updated per [AGENTS.md](../AGENTS.md): Phase 3 uses `0010`–`0019` (instead of `0005_doubts.sql`) and must include RPC rate limits, soft delete, and server-side pagination.*
+
 ### 9.1 Schema (`0005_doubts.sql`)
 
 ```
@@ -334,6 +348,8 @@ attachments:  id, doubt_id, answer_id, file_path, mime, size_bytes
 ---
 
 ## 10. Phase 4: P2P Marketplace
+
+> *Migration range & privacy updated per [AGENTS.md](../AGENTS.md) and [SPEC.md](./SPEC.md): Phase 4 uses `0020`–`0029` (instead of `0006_marketplace.sql`) and reads/reveals `phone` from `profile_private` post-approval.*
 
 ### 10.1 Schema (`0006_marketplace.sql`)
 
@@ -382,6 +398,8 @@ pending -> approved -> active -> returned
 ---
 
 ## 11. Phase 5: Polish and deploy
+
+> *Migration range updated per [AGENTS.md](../AGENTS.md): Phase 5 uses `0030+`.*
 
 - `notifications` table and bell icon (new request, answer, approval, message).
 - Admin / moderation view for `reports` (admin flag on profiles, enforced by RLS).
