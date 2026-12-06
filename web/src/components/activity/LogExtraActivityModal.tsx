@@ -132,7 +132,7 @@ export const LogExtraActivityModal: React.FC<LogExtraActivityModalProps> = ({
               Log Extra Question / Learning
             </h3>
             <p className="text-xs text-navy-600/70 dark:text-cream-300/60 mt-0.5">
-              Saved with timestamp, date & day to your log, Firebase & Excel export.
+              Saved with timestamp, date & day to your log, cloud sync & Excel export.
             </p>
           </div>
           <button

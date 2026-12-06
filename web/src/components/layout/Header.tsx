@@ -8,6 +8,9 @@ import {
   User as UserIcon,
   PanelLeftClose,
   PanelLeftOpen,
+  Cloud,
+  CloudOff,
+  Loader2,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useSession } from '../../features/auth/AuthContext';
@@ -15,6 +18,8 @@ import { useSession } from '../../features/auth/AuthContext';
 export const Header: React.FC = () => {
   const {
     data,
+    syncSnapshot,
+    syncNow,
     toggleTheme,
     getCurrentStreak,
     getOverallReadiness,
@@ -88,6 +93,44 @@ export const Header: React.FC = () => {
                 <span>Readiness:</span>
                 <span className="font-bold text-navy-900 dark:text-cream-100">{readiness}%</span>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (syncSnapshot.status === 'offline') {
+                    void syncNow();
+                  }
+                }}
+                title={
+                  syncSnapshot.status === 'offline'
+                    ? `Offline (${syncSnapshot.error || 'saved locally'}). Click to retry sync.`
+                    : syncSnapshot.lastSyncedAt
+                      ? `Synced to Supabase (${new Date(syncSnapshot.lastSyncedAt).toLocaleTimeString()})`
+                      : 'Cloud sync status'
+                }
+                className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  syncSnapshot.status === 'offline'
+                    ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                    : syncSnapshot.status === 'saving'
+                      ? 'border-cream-300 bg-cream-50 text-navy-700 dark:border-navy-800 dark:bg-navy-900 dark:text-cream-300'
+                      : 'border-emerald-200 bg-emerald-50/80 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                }`}
+              >
+                {syncSnapshot.status === 'saving' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-coral-500" />
+                ) : syncSnapshot.status === 'offline' ? (
+                  <CloudOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                ) : (
+                  <Cloud className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                )}
+                <span>
+                  {syncSnapshot.status === 'saving'
+                    ? 'Saving...'
+                    : syncSnapshot.status === 'offline'
+                      ? 'Offline'
+                      : 'Saved'}
+                </span>
+              </button>
             </>
           )}
 

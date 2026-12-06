@@ -3,10 +3,11 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Compass, LogOut } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Compass, LogOut, Users } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useSession } from './AuthContext';
 import {
+  normalizeDepartment,
   onboardingSchema,
   OnboardingFormValues,
   RVCE_DEPARTMENTS,
@@ -14,7 +15,7 @@ import {
 import { SkillsInput } from '../../components/SkillsInput';
 
 export const OnboardingPage: React.FC = () => {
-  const { user, profile, signOut } = useSession();
+  const { user, profile, privateProfile, signOut } = useSession();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -34,11 +35,12 @@ export const OnboardingPage: React.FC = () => {
     defaultValues: {
       full_name: defaultName,
       usn: profile?.usn || '',
-      department: profile?.department || 'CSE',
+      department: normalizeDepartment(profile?.department),
       year: profile?.year || 2,
-      phone: profile?.phone || '',
+      phone: privateProfile?.phone || '',
       bio: profile?.bio || '',
       skills: profile?.skills && profile.skills.length > 0 ? profile.skills : [],
+      looking_for_team: profile?.looking_for_team ?? false,
     },
   });
 
@@ -46,32 +48,52 @@ export const OnboardingPage: React.FC = () => {
     if (!supabase || !user) return;
     setSubmitError(null);
 
-    const { data, error } = await supabase
-      .from('profiles')
-      .update({
-        full_name: values.full_name,
-        usn: values.usn.toUpperCase(),
-        department: values.department,
-        year: values.year,
-        phone: values.phone,
-        bio: values.bio || null,
-        skills: values.skills,
-        onboarded: true,
-      })
-      .eq('id', user.id)
-      .select()
-      .single();
+    const [profileResult, privateResult] = await Promise.all([
+      supabase
+        .from('profiles')
+        .update({
+          full_name: values.full_name,
+          usn: values.usn.toUpperCase(),
+          department: values.department,
+          year: values.year,
+          bio: values.bio || null,
+          skills: values.skills,
+          looking_for_team: values.looking_for_team,
+          onboarded: true,
+        })
+        .eq('id', user.id)
+        .select()
+        .single(),
+      supabase
+        .from('profile_private')
+        .upsert(
+          {
+            user_id: user.id,
+            email: privateProfile?.email || user.email || '',
+            phone: values.phone,
+          },
+          { onConflict: 'user_id' }
+        )
+        .select()
+        .single(),
+    ]);
 
-    if (error) {
-      if (error.code === '23505') {
+    if (profileResult.error) {
+      if (profileResult.error.code === '23505') {
         setSubmitError('That USN is already registered to another CampusConnect account.');
       } else {
-        setSubmitError(error.message);
+        setSubmitError(profileResult.error.message);
       }
       return;
     }
 
-    queryClient.setQueryData(['profile', user.id], data);
+    if (privateResult.error) {
+      setSubmitError(privateResult.error.message);
+      return;
+    }
+
+    queryClient.setQueryData(['profile', user.id], profileResult.data);
+    queryClient.setQueryData(['profile_private', user.id], privateResult.data);
     navigate('/library', { replace: true });
   };
 
@@ -186,7 +208,7 @@ export const OnboardingPage: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-navy-800 dark:text-cream-200">
-                Phone Number
+                Phone Number (Private)
               </label>
               <input
                 type="tel"
@@ -231,6 +253,23 @@ export const OnboardingPage: React.FC = () => {
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.bio.message}</p>
             )}
           </div>
+
+          <label className="flex items-start gap-3 rounded-2xl border border-cream-300/80 bg-cream-100/60 p-4 cursor-pointer dark:border-navy-800 dark:bg-navy-850/60">
+            <input
+              type="checkbox"
+              {...register('looking_for_team')}
+              className="mt-0.5 h-4 w-4 rounded border-cream-300 text-coral-500 focus:ring-coral-500"
+            />
+            <div className="text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-navy-900 dark:text-cream-100">
+                <Users className="h-3.5 w-3.5 text-coral-500" />
+                Looking for a project / hackathon team
+              </span>
+              <p className="mt-0.5 text-navy-600/80 dark:text-cream-300/60">
+                Opt in to appear in the Teammate Finder student directory so teams can invite you.
+              </p>
+            </div>
+          </label>
 
           <div className="pt-2 flex justify-end">
             <button

@@ -10,7 +10,7 @@ import {
   StudySession,
   DailyLogEntry,
 } from '../types';
-import { progressRepo, NewDailyLogInput } from '../lib/storage';
+import { progressRepo, NewDailyLogInput, type SyncSnapshot } from '../lib/storage';
 import { getLocalDateString } from '../lib/dateUtils';
 import dsaData from '../data/dsa.json';
 
@@ -30,16 +30,22 @@ export interface TrackRecommendation {
 }
 
 interface AppStoreState {
-  activeUid: string;
+  activeUid: string | null;
   data: AppStateData | null;
+  syncSnapshot: SyncSnapshot;
   dsaTracks: DsaTrack[];
   isLoading: boolean;
   selectedTrackId: string;
   isSidebarCollapsed: boolean;
 
   // Actions
-  init: () => Promise<void>;
+  init: (uid: string) => Promise<void>;
   switchUser: (uid: string) => Promise<void>;
+  clearSession: () => void;
+  flushAndClear: () => Promise<void>;
+  syncNow: () => Promise<boolean>;
+  restoreConflictBackup: () => Promise<boolean>;
+  dismissConflictBackup: () => void;
   toggleSidebarCollapsed: () => void;
   setDsaTracks: (tracks: DsaTrack[]) => void;
   setSelectedTrackId: (trackId: string) => void;
@@ -96,6 +102,7 @@ interface AppStoreState {
 }
 
 let repoUnsubscribe: (() => void) | null = null;
+let syncUnsubscribe: (() => void) | null = null;
 
 function applyThemeClass(theme?: 'light' | 'dark'): void {
   if (typeof document === 'undefined') return;
@@ -109,6 +116,7 @@ function applyThemeClass(theme?: 'light' | 'dark'): void {
 export const useAppStore = create<AppStoreState>((set, get) => ({
   activeUid: progressRepo.getActiveUserId(),
   data: null,
+  syncSnapshot: progressRepo.getSyncSnapshot(),
   dsaTracks: (dsaData as unknown as DsaTrack[]) || [],
   isLoading: true,
   selectedTrackId: (dsaData as unknown as DsaTrack[])[0]?.id || 'track-main',
@@ -125,34 +133,68 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ isSidebarCollapsed: next });
   },
 
-  init: async () => {
-    const data = await progressRepo.getAll();
-    set({
-      activeUid: progressRepo.getActiveUserId(),
-      data,
-      isLoading: false,
-    });
-    applyThemeClass(data.theme);
-
+  init: async (uid: string) => {
     if (!repoUnsubscribe) {
       repoUnsubscribe = progressRepo.subscribe((updatedData) => {
         set({
           activeUid: progressRepo.getActiveUserId(),
           data: updatedData,
         });
-        applyThemeClass(updatedData.theme);
+        applyThemeClass(updatedData?.theme);
       });
     }
+
+    if (!syncUnsubscribe) {
+      syncUnsubscribe = progressRepo.subscribeSync((snapshot) => {
+        set({ syncSnapshot: snapshot });
+      });
+    }
+
+    if (progressRepo.getActiveUserId() !== uid || get().data === null) {
+      set({ isLoading: true });
+      await progressRepo.setActiveUser(uid);
+    }
+
+    const data = await progressRepo.getAll();
+    set({
+      activeUid: progressRepo.getActiveUserId(),
+      data,
+      syncSnapshot: progressRepo.getSyncSnapshot(),
+      isLoading: false,
+    });
+    applyThemeClass(data?.theme);
   },
 
   switchUser: async (uid: string) => {
-    await progressRepo.setActiveUser(uid);
-    const nextData = await progressRepo.getAll();
+    await get().init(uid);
+  },
+
+  clearSession: () => {
+    progressRepo.clearSession();
     set({
-      activeUid: progressRepo.getActiveUserId(),
-      data: nextData,
+      activeUid: null,
+      data: null,
+      syncSnapshot: progressRepo.getSyncSnapshot(),
+      isLoading: true,
     });
-    applyThemeClass(nextData.theme);
+    applyThemeClass('light');
+  },
+
+  flushAndClear: async () => {
+    await progressRepo.flushPending();
+    get().clearSession();
+  },
+
+  syncNow: async () => {
+    return progressRepo.flushPending();
+  },
+
+  restoreConflictBackup: async () => {
+    return progressRepo.restoreConflictBackup();
+  },
+
+  dismissConflictBackup: () => {
+    progressRepo.dismissConflictBackup();
   },
 
   setDsaTracks: (tracks: DsaTrack[]) => {

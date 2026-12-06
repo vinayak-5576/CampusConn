@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Download,
   Upload,
@@ -9,47 +9,32 @@ import {
   AlertTriangle,
   Database,
   Cloud,
-  Smartphone,
-  Laptop,
+  CloudOff,
+  Loader2,
   RefreshCw,
-  ExternalLink,
-  ChevronDown,
-  ChevronUp,
   FileSpreadsheet,
   FileText,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
-import { progressRepo } from '../lib/storage';
-import {
-  getActiveFirebaseConfig,
-  saveUserFirebaseConfig,
-  FirebaseConfig,
-} from '../lib/firebase';
 import { exportProgressToExcel, exportProgressToCsv } from '../lib/exportUtils';
 
 export const SettingsPage: React.FC = () => {
-  const { data, dsaTracks, toggleTheme, exportData, importData, resetAll } = useAppStore();
+  const {
+    data,
+    syncSnapshot,
+    syncNow,
+    dsaTracks,
+    toggleTheme,
+    exportData,
+    importData,
+    resetAll,
+  } = useAppStore();
   const [importJson, setImportJson] = useState('');
-  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
-
-  // Cloud Sync State
-  const [isCloudActive, setIsCloudActive] = useState(progressRepo.isCloudSyncActive());
-  const [isConfigExpanded, setIsConfigExpanded] = useState(false);
-  const [fbApiKey, setFbApiKey] = useState('');
-  const [fbProjectId, setFbProjectId] = useState('');
-  const [fbAppId, setFbAppId] = useState('');
-  const [fbRawConfig, setFbRawConfig] = useState('');
-
-  useEffect(() => {
-    setIsCloudActive(progressRepo.isCloudSyncActive());
-    const existing = getActiveFirebaseConfig();
-    if (existing) {
-      setFbApiKey(existing.apiKey || '');
-      setFbProjectId(existing.projectId || '');
-      setFbAppId(existing.appId || '');
-    }
-  }, []);
 
   const isDark = data?.theme === 'dark';
 
@@ -107,7 +92,10 @@ export const SettingsPage: React.FC = () => {
       if (content) {
         const success = await importData(content);
         if (success) {
-          setStatusMessage({ type: 'success', text: 'Progress data imported successfully!' });
+          setStatusMessage({
+            type: 'success',
+            text: 'Progress data imported and synced to your account!',
+          });
         } else {
           setStatusMessage({ type: 'error', text: 'Invalid JSON format or corrupted file.' });
         }
@@ -121,7 +109,10 @@ export const SettingsPage: React.FC = () => {
     const success = await importData(importJson);
     if (success) {
       setImportJson('');
-      setStatusMessage({ type: 'success', text: 'Progress restored successfully from JSON!' });
+      setStatusMessage({
+        type: 'success',
+        text: 'Progress restored from JSON and synced to your account!',
+      });
     } else {
       setStatusMessage({ type: 'error', text: 'Invalid JSON syntax. Please check and retry.' });
     }
@@ -133,59 +124,16 @@ export const SettingsPage: React.FC = () => {
     setStatusMessage({ type: 'success', text: 'All progress reset to clean state.' });
   };
 
-  const handleSaveFirebaseConfig = () => {
-    let config: FirebaseConfig | null = null;
-
-    if (fbRawConfig.trim()) {
-      try {
-        const clean = fbRawConfig.replace(/(const|let|var)\s+firebaseConfig\s*=\s*/, '').replace(/;$/, '');
-        const parsed = Function(`"use strict"; return (${clean})`)();
-        if (parsed.apiKey && parsed.projectId) {
-          config = {
-            apiKey: parsed.apiKey,
-            authDomain: parsed.authDomain || `${parsed.projectId}.firebaseapp.com`,
-            projectId: parsed.projectId,
-            storageBucket: parsed.storageBucket || `${parsed.projectId}.appspot.com`,
-            messagingSenderId: parsed.messagingSenderId || '',
-            appId: parsed.appId || '',
-          };
-        }
-      } catch (err) {
-        setStatusMessage({ type: 'error', text: 'Could not parse pasted Firebase config. Please verify syntax.' });
-        return;
-      }
-    } else if (fbApiKey.trim() && fbProjectId.trim()) {
-      config = {
-        apiKey: fbApiKey.trim(),
-        authDomain: `${fbProjectId.trim()}.firebaseapp.com`,
-        projectId: fbProjectId.trim(),
-        storageBucket: `${fbProjectId.trim()}.appspot.com`,
-        messagingSenderId: '',
-        appId: fbAppId.trim(),
-      };
-    }
-
-    if (config) {
-      saveUserFirebaseConfig(config);
-      progressRepo.reconnectCloud();
-      const active = progressRepo.isCloudSyncActive();
-      setIsCloudActive(active);
-      setStatusMessage({
-        type: active ? 'success' : 'error',
-        text: active
-          ? 'Firebase credentials saved! Cloud sync active on your isolated CampusConnect path.'
-          : 'Firebase credentials saved, but cloud sync could not initialize. Please verify your config.',
-      });
-    } else {
-      setStatusMessage({ type: 'error', text: 'Please provide at least API Key and Project ID.' });
-    }
-  };
-
-  const handleDisconnectCloud = () => {
-    saveUserFirebaseConfig(null);
-    progressRepo.reconnectCloud();
-    setIsCloudActive(progressRepo.isCloudSyncActive());
-    setStatusMessage({ type: 'success', text: 'Cloud sync disconnected. App is now in local mode.' });
+  const handleSyncNow = async () => {
+    const ok = await syncNow();
+    setStatusMessage(
+      ok
+        ? { type: 'success', text: 'Progress synced with Supabase cloud.' }
+        : {
+            type: 'error',
+            text: 'Unable to reach Supabase right now. Your progress remains safely cached locally.',
+          }
+    );
   };
 
   return (
@@ -195,7 +143,7 @@ export const SettingsPage: React.FC = () => {
           Settings & Data Sync
         </h1>
         <p className="mt-1 text-sm text-navy-600/80 dark:text-cream-300/60">
-          Synchronize progress between your phone and laptop, export backups, or manage appearance.
+          Your PrepTracker progress automatically syncs to your RVCE CampusConnect account across devices.
         </p>
       </div>
 
@@ -216,157 +164,61 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Cross-Device Cloud Sync Section */}
+      {/* Supabase Cloud Sync Status */}
       <div className="rounded-3xl border border-cream-300/80 bg-cream-50 p-6 shadow-soft dark:border-navy-800 dark:bg-navy-900">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-coral-500/10 text-coral-500 dark:bg-coral-500/20">
-              <Cloud className="h-6 w-6" />
+              {syncSnapshot.status === 'offline' ? (
+                <CloudOff className="h-6 w-6 text-amber-500" />
+              ) : syncSnapshot.status === 'saving' ? (
+                <Loader2 className="h-6 w-6 animate-spin text-coral-500" />
+              ) : (
+                <Cloud className="h-6 w-6" />
+              )}
             </div>
             <div>
               <h2 className="font-serif text-xl font-bold text-navy-900 dark:text-cream-100">
-                Cross-Device Cloud Sync
+                Supabase Account Sync
               </h2>
-              <div className="flex items-center gap-2 mt-0.5">
+              <div className="flex flex-wrap items-center gap-2 mt-0.5">
                 <span
                   className={`inline-block h-2.5 w-2.5 rounded-full ${
-                    isCloudActive ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-navy-400 dark:bg-cream-400'
+                    syncSnapshot.status === 'offline'
+                      ? 'bg-amber-500'
+                      : syncSnapshot.status === 'saving'
+                        ? 'bg-coral-500 animate-pulse'
+                        : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]'
                   }`}
                 />
                 <span className="text-xs font-medium text-navy-700 dark:text-cream-300">
-                  {isCloudActive
-                    ? 'Connected: Real-time Cloud Sync Active'
-                    : 'Local Mode: Stored in this device browser only'}
+                  {syncSnapshot.status === 'saving'
+                    ? 'Saving changes to Supabase...'
+                    : syncSnapshot.status === 'offline'
+                      ? 'Offline — edits saved in browser cache and will retry automatically'
+                      : syncSnapshot.lastSyncedAt
+                        ? `Saved to your RVCE account • Last synced ${new Date(syncSnapshot.lastSyncedAt).toLocaleString()}`
+                        : 'Connected to your RVCE CampusConnect account'}
                 </span>
               </div>
+              {syncSnapshot.error && (
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                  {syncSnapshot.error}
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setIsConfigExpanded(!isConfigExpanded)}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-cream-300 bg-cream-100 px-4 py-2.5 text-xs font-semibold text-navy-800 hover:bg-cream-200 dark:border-navy-700 dark:bg-navy-800 dark:text-cream-200"
-            >
-              <span>{isCloudActive ? 'Manage Firebase' : 'Connect Firebase'}</span>
-              {isConfigExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void handleSyncNow()}
+            disabled={syncSnapshot.status === 'saving'}
+            className="inline-flex items-center justify-center gap-2 rounded-2xl border border-cream-300 bg-cream-100 px-4 py-2.5 text-xs font-bold text-navy-800 transition hover:border-coral-400 disabled:opacity-60 dark:border-navy-700 dark:bg-navy-800 dark:text-cream-200"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncSnapshot.status === 'saving' ? 'animate-spin' : ''}`} />
+            <span>Sync Now</span>
+          </button>
         </div>
-
-        {/* Sync explanation cards */}
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-cream-200 dark:border-navy-800">
-          <div className="flex items-start gap-3 rounded-2xl border border-cream-300/60 bg-cream-100/60 p-4 dark:border-navy-800 dark:bg-navy-850/60">
-            <Laptop className="h-5 w-5 text-coral-500 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-xs font-bold text-navy-900 dark:text-cream-100">
-                Method 1: Instant Backup Transfer (No Setup)
-              </div>
-              <p className="mt-1 text-xs text-navy-600/80 dark:text-cream-300/70">
-                Click <strong>"Download Full Progress Backup"</strong> on your laptop below, send the <code className="text-coral-500">.json</code> file to your phone, and tap <strong>Upload Backup File</strong> on your phone.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-3 rounded-2xl border border-cream-300/60 bg-cream-100/60 p-4 dark:border-navy-800 dark:bg-navy-850/60">
-            <Smartphone className="h-5 w-5 text-coral-500 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-xs font-bold text-navy-900 dark:text-cream-100">
-                Method 2: Live Firebase Sync (Automatic)
-              </div>
-              <p className="mt-1 text-xs text-navy-600/80 dark:text-cream-300/70">
-                Connect a free Firebase project. Every time you solve a DSA problem or check a concept on phone, your laptop updates in real-time.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Firebase Config Accordion */}
-        {isConfigExpanded && (
-          <div className="mt-5 rounded-2xl border border-cream-300 bg-cream-100 p-5 dark:border-navy-800 dark:bg-navy-850 animate-in fade-in duration-150">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-navy-900 dark:text-cream-100">
-                Connect Google Firebase Firestore
-              </h3>
-              <a
-                href="https://console.firebase.google.com/"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-medium text-coral-500 hover:underline"
-              >
-                <span>Open Firebase Console</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-            <p className="mt-1 text-xs text-navy-600/70 dark:text-cream-300/60">
-              Create a free project at Firebase Console $\rightarrow$ click Web app $\rightarrow$ enable Firestore Database in test mode.
-            </p>
-
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-navy-800 dark:text-cream-200">
-                  Option A: Paste your entire <code className="text-coral-500 font-mono">firebaseConfig</code> code snippet:
-                </label>
-                <textarea
-                  value={fbRawConfig}
-                  onChange={(e) => setFbRawConfig(e.target.value)}
-                  rows={3}
-                  placeholder={'const firebaseConfig = {\n  apiKey: "AIzaSy...",\n  projectId: "placement-prep-...",\n  appId: "..."\n};'}
-                  className="mt-1.5 w-full rounded-xl border border-cream-300 bg-cream-50 p-2.5 font-mono text-xs text-navy-900 focus:border-coral-500 focus:outline-none dark:border-navy-700 dark:bg-navy-900 dark:text-cream-100"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-navy-800 dark:text-cream-200">
-                    Option B: API Key
-                  </label>
-                  <input
-                    type="text"
-                    value={fbApiKey}
-                    onChange={(e) => setFbApiKey(e.target.value)}
-                    placeholder="AIzaSy..."
-                    className="mt-1 w-full rounded-xl border border-cream-300 bg-cream-50 p-2 text-xs text-navy-900 dark:border-navy-700 dark:bg-navy-900 dark:text-cream-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-navy-800 dark:text-cream-200">
-                    Project ID
-                  </label>
-                  <input
-                    type="text"
-                    value={fbProjectId}
-                    onChange={(e) => setFbProjectId(e.target.value)}
-                    placeholder="placement-prep-tracker"
-                    className="mt-1 w-full rounded-xl border border-cream-300 bg-cream-50 p-2 text-xs text-navy-900 dark:border-navy-700 dark:bg-navy-900 dark:text-cream-100"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-3">
-                <button
-                  onClick={handleSaveFirebaseConfig}
-                  className="inline-flex items-center gap-2 rounded-xl bg-coral-500 px-4 py-2 text-xs font-bold text-white shadow-soft transition hover:bg-coral-600"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Save & Connect Cloud Sync</span>
-                </button>
-
-                {isCloudActive && (
-                  <button
-                    onClick={handleDisconnectCloud}
-                    className="rounded-xl border border-cream-300 bg-white px-3 py-2 text-xs font-medium text-navy-700 hover:bg-cream-200 dark:border-navy-700 dark:bg-navy-900 dark:text-cream-300"
-                  >
-                    Disconnect
-                  </button>
-                )}
-              </div>
-
-              <div className="mt-3 rounded-xl bg-cream-200/50 p-3 text-[11px] text-navy-600 dark:bg-navy-900/60 dark:text-cream-300/70">
-                💡 <strong>Pro-Tip for Vercel:</strong> You can also add <code className="text-coral-500 font-mono">VITE_FIREBASE_API_KEY</code> and <code className="text-coral-500 font-mono">VITE_FIREBASE_PROJECT_ID</code> in your Vercel Project Settings $\rightarrow$ Environment Variables. Then all devices automatically connect to the same database with zero configuration!
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Appearance Section */}
@@ -389,7 +241,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <button
-            onClick={toggleTheme}
+            onClick={() => void toggleTheme()}
             className="flex items-center gap-2 rounded-2xl border border-cream-300 bg-cream-100 px-4 py-2.5 text-xs font-semibold text-navy-800 transition hover:bg-cream-200 dark:border-navy-700 dark:bg-navy-800 dark:text-cream-200 dark:hover:bg-navy-700"
           >
             {isDark ? <Sun className="h-4 w-4 text-coral-400" /> : <Moon className="h-4 w-4 text-navy-700" />}
@@ -433,7 +285,7 @@ export const SettingsPage: React.FC = () => {
 
           {/* JSON Backup */}
           <button
-            onClick={handleExport}
+            onClick={() => void handleExport()}
             className="inline-flex items-center gap-2 rounded-2xl border border-cream-300 bg-cream-100 px-5 py-3 text-xs font-semibold text-navy-800 transition hover:bg-cream-200 dark:border-navy-700 dark:bg-navy-800 dark:text-cream-200"
             title="Download complete raw JSON backup"
           >
@@ -467,7 +319,7 @@ export const SettingsPage: React.FC = () => {
             className="mt-2 w-full rounded-2xl border border-cream-300 bg-cream-100 p-3 font-mono text-xs text-navy-900 focus:border-coral-500 focus:outline-none focus:ring-1 focus:ring-coral-500 dark:border-navy-700 dark:bg-navy-850 dark:text-cream-100"
           />
           <button
-            onClick={handleTextImport}
+            onClick={() => void handleTextImport()}
             disabled={!importJson.trim()}
             className="mt-2.5 rounded-xl bg-navy-900 px-4 py-2 text-xs font-semibold text-cream-100 transition hover:bg-navy-800 disabled:opacity-50 dark:bg-coral-500 dark:text-navy-950 dark:hover:bg-coral-600"
           >
@@ -497,7 +349,7 @@ export const SettingsPage: React.FC = () => {
           ) : (
             <div className="flex items-center gap-3">
               <button
-                onClick={handleReset}
+                onClick={() => void handleReset()}
                 className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-700"
               >
                 Yes, Reset Everything

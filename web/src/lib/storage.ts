@@ -15,22 +15,24 @@ import { initialDevelopmentMilestones } from '../data/development';
 import { initialAiToolsMilestones } from '../data/aiTools';
 import { initialCsFundTopics } from '../data/csFundamentals';
 import { initialProjects, initialApplications } from '../data/projectsAndApps';
-import { getFirebaseDb } from './firebase';
-import {
-  doc,
-  onSnapshot,
-  setDoc,
-  getDoc,
-  Unsubscribe,
-  Firestore,
-  DocumentReference,
-} from 'firebase/firestore';
+import { supabase } from './supabase';
+import type { Json } from '../types/database';
 import {
   getLocalDateString,
   getDayName,
   getDayNameFromYMD,
   getFormattedTime,
 } from './dateUtils';
+
+export type SyncStatus = 'idle' | 'saving' | 'saved' | 'offline';
+
+export interface SyncSnapshot {
+  status: SyncStatus;
+  lastSyncedAt: string | null;
+  error: string | null;
+  conflictBackupAvailable: boolean;
+  conflictBackupSavedAt: string | null;
+}
 
 export interface NewDailyLogInput {
   area: ActivityArea;
@@ -46,9 +48,15 @@ export interface NewDailyLogInput {
 }
 
 export interface ProgressRepo {
-  getActiveUserId(): string;
+  getActiveUserId(): string | null;
   setActiveUser(uid: string): Promise<void>;
-  getAll(): Promise<AppStateData>;
+  clearSession(): void;
+  flushPending(): Promise<boolean>;
+  getSyncSnapshot(): SyncSnapshot;
+  subscribeSync(callback: (snapshot: SyncSnapshot) => void): () => void;
+  restoreConflictBackup(): Promise<boolean>;
+  dismissConflictBackup(): void;
+  getAll(): Promise<AppStateData | null>;
   updateItem(itemId: string, status: ItemStatus, notes?: string): Promise<void>;
   updateMilestoneConcept(milestoneId: string, conceptId: string, done: boolean): Promise<void>;
   updateMilestoneProof(
@@ -71,46 +79,36 @@ export interface ProgressRepo {
   importData(jsonString: string): Promise<boolean>;
   resetAll(): Promise<void>;
   setTheme(theme: 'light' | 'dark'): Promise<void>;
-  subscribe(callback: (data: AppStateData) => void): () => void;
-  isCloudSyncActive(): boolean;
-  reconnectCloud(): void;
+  subscribe(callback: (data: AppStateData | null) => void): () => void;
 }
 
-const ACTIVE_UID_STORAGE_KEY = 'campusconnect_active_uid';
-const DEFAULT_UID = 'guest';
+const LEGACY_ACTIVE_UID_KEY = 'campusconnect_active_uid';
+const LEGACY_GUEST_STORAGE_KEY = 'campusconnect_prep_guest';
 const STORAGE_KEY_PREFIX = 'campusconnect_prep_';
-const FIRESTORE_USERS_COLLECTION = 'users';
-const FIRESTORE_PREP_SUBCOLLECTION = 'prep_progress';
-const FIRESTORE_TRACKER_DOC_ID = 'tracker';
 
-function normalizeUid(uid?: string | null): string {
-  const cleaned = (uid || '').trim();
-  return cleaned || DEFAULT_UID;
+const DEBOUNCE_MS = 1500;
+const MAX_WAIT_MS = 10_000;
+const BACKOFF_DELAYS_MS = [2000, 4000, 8000, 16000, 30_000];
+
+interface CachedPrepEnvelope {
+  version: 2;
+  data: AppStateData;
+  baseRemoteUpdatedAt: string | null;
+  dirty: boolean;
+}
+
+interface ConflictBackupEnvelope {
+  data: AppStateData;
+  savedAt: string;
+  baseRemoteUpdatedAt: string | null;
 }
 
 function getUserStorageKey(uid: string): string {
-  return `${STORAGE_KEY_PREFIX}${normalizeUid(uid)}`;
+  return `${STORAGE_KEY_PREFIX}${uid}`;
 }
 
-function getUserProgressDocRef(db: Firestore, uid: string): DocumentReference {
-  return doc(
-    db,
-    FIRESTORE_USERS_COLLECTION,
-    normalizeUid(uid),
-    FIRESTORE_PREP_SUBCOLLECTION,
-    FIRESTORE_TRACKER_DOC_ID
-  );
-}
-
-function readStoredActiveUid(): string {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return DEFAULT_UID;
-  }
-  try {
-    return normalizeUid(localStorage.getItem(ACTIVE_UID_STORAGE_KEY));
-  } catch {
-    return DEFAULT_UID;
-  }
+function getConflictBackupKey(uid: string): string {
+  return `${STORAGE_KEY_PREFIX}${uid}_conflict_backup`;
 }
 
 // Fast lookup map for DSA items so automatic logs carry rich human-readable titles & links
@@ -212,14 +210,8 @@ export function getDefaultInitialState(): AppStateData {
     };
   });
 
-  // Start every student at clean 0% progress (no pre-completed items)
-  const dsaItemsRecord: Record<
-    string,
-    { status: ItemStatus; notes?: string; startedAt?: string; completedAt?: string }
-  > = {};
-
   return {
-    dsaItems: dsaItemsRecord,
+    dsaItems: {},
     milestones: milestonesRecord,
     csFundTopics: initialCsFundTopics.map((topic) => ({ ...topic })),
     projects: initialProjects.map((project) => ({ ...project, stack: [...project.stack] })),
@@ -231,226 +223,606 @@ export function getDefaultInitialState(): AppStateData {
   };
 }
 
-export class HybridProgressRepo implements ProgressRepo {
-  private subscribers: Set<(data: AppStateData) => void> = new Set();
-  private activeUid: string = readStoredActiveUid();
-  private cachedState: AppStateData = getDefaultInitialState();
-  private isCloudActive = false;
-  private firestoreUnsubscribe: Unsubscribe | null = null;
+function normalizeAppState(raw: unknown): AppStateData {
+  const fallback = getDefaultInitialState();
+  if (!raw || typeof raw !== 'object') {
+    return fallback;
+  }
+  const parsed = raw as Partial<AppStateData>;
+  return {
+    ...fallback,
+    ...parsed,
+    dsaItems: parsed.dsaItems || {},
+    milestones: {
+      ...fallback.milestones,
+      ...(parsed.milestones || {}),
+    },
+    csFundTopics: parsed.csFundTopics || fallback.csFundTopics,
+    projects: parsed.projects || [],
+    applications: parsed.applications || [],
+    activityLogs: parsed.activityLogs || {},
+    studySessions: parsed.studySessions || [],
+    dailyLogs: parsed.dailyLogs || [],
+    theme: parsed.theme === 'dark' ? 'dark' : 'light',
+  };
+}
+
+function hasMeaningfulProgress(state: AppStateData): boolean {
+  if (Object.keys(state.dsaItems).length > 0) return true;
+  if (Object.keys(state.activityLogs).length > 0) return true;
+  if (state.projects.length > 0 || state.applications.length > 0) return true;
+  if ((state.studySessions?.length ?? 0) > 0) return true;
+  if ((state.dailyLogs?.length ?? 0) > 0) return true;
+  if (state.theme === 'dark') return true;
+  if (state.csFundTopics.some((t) => t.completed || Boolean(t.notes))) return true;
+  return Object.values(state.milestones).some(
+    (m) => m.proof.done || Boolean(m.proof.repoUrl) || Boolean(m.proof.liveUrl) || m.concepts.some((c) => c.done)
+  );
+}
+
+function toJsonPayload(state: AppStateData): NonNullable<Json> {
+  return JSON.parse(JSON.stringify(state)) as Record<string, Json | undefined>;
+}
+
+const DEFAULT_SYNC_SNAPSHOT: SyncSnapshot = {
+  status: 'idle',
+  lastSyncedAt: null,
+  error: null,
+  conflictBackupAvailable: false,
+  conflictBackupSavedAt: null,
+};
+
+export class SupabaseProgressRepo implements ProgressRepo {
+  private subscribers: Set<(data: AppStateData | null) => void> = new Set();
+  private syncSubscribers: Set<(snapshot: SyncSnapshot) => void> = new Set();
+
+  private activeUid: string | null = null;
+  private cachedState: AppStateData | null = null;
+  private baseRemoteUpdatedAt: string | null = null;
+  private isDirty = false;
+  private localRevision = 0;
   private syncGeneration = 0;
 
+  private debounceTimer: number | null = null;
+  private maxWaitTimer: number | null = null;
+  private retryTimer: number | null = null;
+  private retryAttempt = 0;
+  private inFlightFlush: Promise<boolean> | null = null;
+
+  private syncSnapshot: SyncSnapshot = { ...DEFAULT_SYNC_SNAPSHOT };
+
   constructor() {
-    this.cachedState = this.readLocalState(this.activeUid);
-    this.initFirebaseSync();
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        localStorage.removeItem(LEGACY_ACTIVE_UID_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden' && this.activeUid && this.isDirty) {
+          void this.flushPending();
+        }
+      });
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        if (this.activeUid && this.isDirty) {
+          void this.flushPending();
+        }
+      });
+
+      window.addEventListener('online', () => {
+        if (this.activeUid && this.isDirty) {
+          this.retryAttempt = 0;
+          void this.flushPending();
+        }
+      });
+    }
   }
 
-  getActiveUserId(): string {
+  getActiveUserId(): string | null {
     return this.activeUid;
   }
 
+  getSyncSnapshot(): SyncSnapshot {
+    return this.syncSnapshot;
+  }
+
+  subscribeSync(callback: (snapshot: SyncSnapshot) => void): () => void {
+    this.syncSubscribers.add(callback);
+    callback(this.syncSnapshot);
+    return () => {
+      this.syncSubscribers.delete(callback);
+    };
+  }
+
+  private updateSyncSnapshot(partial: Partial<SyncSnapshot>): void {
+    this.syncSnapshot = { ...this.syncSnapshot, ...partial };
+    this.syncSubscribers.forEach((cb) => {
+      try {
+        cb(this.syncSnapshot);
+      } catch (e) {
+        console.error('Sync subscriber error:', e);
+      }
+    });
+  }
+
+  private clearTimers(): void {
+    if (this.debounceTimer !== null) {
+      window.clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    if (this.maxWaitTimer !== null) {
+      window.clearTimeout(this.maxWaitTimer);
+      this.maxWaitTimer = null;
+    }
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  clearSession(): void {
+    this.syncGeneration += 1;
+    this.clearTimers();
+    this.activeUid = null;
+    this.cachedState = null;
+    this.baseRemoteUpdatedAt = null;
+    this.isDirty = false;
+    this.localRevision = 0;
+    this.retryAttempt = 0;
+    this.inFlightFlush = null;
+    this.updateSyncSnapshot({ ...DEFAULT_SYNC_SNAPSHOT });
+    this.notifySubscribers(null);
+  }
+
+  private readLocalEnvelope(uid: string): CachedPrepEnvelope | null {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    try {
+      const raw = localStorage.getItem(getUserStorageKey(uid));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object') return null;
+
+      if (parsed.version === 2 && 'data' in parsed && 'dirty' in parsed) {
+        return {
+          version: 2,
+          data: normalizeAppState(parsed.data),
+          baseRemoteUpdatedAt:
+            typeof parsed.baseRemoteUpdatedAt === 'string' ? parsed.baseRemoteUpdatedAt : null,
+          dirty: Boolean(parsed.dirty),
+        };
+      }
+
+      // Legacy Phase 0 per-uid format (raw AppStateData without envelope)
+      const normalized = normalizeAppState(parsed);
+      return {
+        version: 2,
+        data: normalized,
+        baseRemoteUpdatedAt: null,
+        dirty: hasMeaningfulProgress(normalized),
+      };
+    } catch (e) {
+      console.error('Failed reading local cache:', e);
+      return null;
+    }
+  }
+
+  private writeLocalEnvelope(uid: string, envelope: CachedPrepEnvelope): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      localStorage.setItem(getUserStorageKey(uid), JSON.stringify(envelope));
+    } catch (err) {
+      console.error('Failed writing local cache:', err);
+    }
+  }
+
+  private readGuestData(): AppStateData | null {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    try {
+      const raw = localStorage.getItem(LEGACY_GUEST_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return normalizeAppState(parsed);
+    } catch {
+      return null;
+    }
+  }
+
+  private clearGuestData(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      localStorage.removeItem(LEGACY_GUEST_STORAGE_KEY);
+    } catch {
+      // Ignore removal error
+    }
+  }
+
+  private readConflictBackup(uid: string): ConflictBackupEnvelope | null {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    try {
+      const raw = localStorage.getItem(getConflictBackupKey(uid));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<ConflictBackupEnvelope>;
+      if (!parsed || typeof parsed !== 'object' || !parsed.data) return null;
+      return {
+        data: normalizeAppState(parsed.data),
+        savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
+        baseRemoteUpdatedAt:
+          typeof parsed.baseRemoteUpdatedAt === 'string' ? parsed.baseRemoteUpdatedAt : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeConflictBackup(
+    uid: string,
+    data: AppStateData,
+    baseRemoteUpdatedAt: string | null
+  ): ConflictBackupEnvelope {
+    const backup: ConflictBackupEnvelope = {
+      data,
+      savedAt: new Date().toISOString(),
+      baseRemoteUpdatedAt,
+    };
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        localStorage.setItem(getConflictBackupKey(uid), JSON.stringify(backup));
+      } catch (err) {
+        console.error('Failed saving conflict backup:', err);
+      }
+    }
+    return backup;
+  }
+
+  private removeConflictBackup(uid: string): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      localStorage.removeItem(getConflictBackupKey(uid));
+    } catch {
+      // Ignore
+    }
+  }
+
   async setActiveUser(uid: string): Promise<void> {
-    const nextUid = normalizeUid(uid);
-    if (nextUid === this.activeUid) {
+    const cleaned = uid.trim();
+    if (!cleaned) {
+      this.clearSession();
+      return;
+    }
+    if (cleaned === this.activeUid && this.cachedState !== null) {
       return;
     }
 
-    // Invalidate any in-flight Firestore callbacks & tear down previous user's listener
-    this.syncGeneration += 1;
-    if (this.firestoreUnsubscribe) {
-      this.firestoreUnsubscribe();
-      this.firestoreUnsubscribe = null;
-    }
-    this.isCloudActive = false;
+    this.clearTimers();
+    const generation = ++this.syncGeneration;
+    this.activeUid = cleaned;
+    this.localRevision = 0;
+    this.retryAttempt = 0;
+    this.inFlightFlush = null;
 
-    this.activeUid = nextUid;
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        localStorage.setItem(ACTIVE_UID_STORAGE_KEY, nextUid);
-      } catch (err) {
-        console.error('Failed persisting active user ID:', err);
-      }
-    }
+    const localEnvelope = this.readLocalEnvelope(cleaned);
+    const existingBackup = this.readConflictBackup(cleaned);
 
-    // Reset in-memory state cleanly before loading the target student's LocalStorage slice
-    this.cachedState = getDefaultInitialState();
-    this.cachedState = this.readLocalState(nextUid);
+    this.cachedState = localEnvelope ? localEnvelope.data : getDefaultInitialState();
+    this.baseRemoteUpdatedAt = localEnvelope?.baseRemoteUpdatedAt ?? null;
+    this.isDirty = localEnvelope?.dirty ?? false;
+
+    this.updateSyncSnapshot({
+      status: supabase ? 'saving' : 'offline',
+      error: null,
+      lastSyncedAt: this.baseRemoteUpdatedAt,
+      conflictBackupAvailable: Boolean(existingBackup),
+      conflictBackupSavedAt: existingBackup?.savedAt ?? null,
+    });
     this.notifySubscribers(this.cachedState);
 
-    this.initFirebaseSync();
-  }
-
-  isCloudSyncActive(): boolean {
-    return this.isCloudActive;
-  }
-
-  private readLocalState(uid: string = this.activeUid): AppStateData {
-    const fallback = getDefaultInitialState();
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return fallback;
-    }
-
-    const storageKey = getUserStorageKey(uid);
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (!raw) {
-        localStorage.setItem(storageKey, JSON.stringify(fallback));
-        return fallback;
-      }
-      const parsed = JSON.parse(raw);
-      const state: AppStateData = {
-        ...fallback,
-        ...parsed,
-        dsaItems: parsed.dsaItems || {},
-        milestones: {
-          ...fallback.milestones,
-          ...(parsed.milestones || {}),
-        },
-        csFundTopics: parsed.csFundTopics || fallback.csFundTopics,
-        projects: parsed.projects || [],
-        applications: parsed.applications || [],
-        activityLogs: parsed.activityLogs || {},
-        studySessions: parsed.studySessions || [],
-        dailyLogs: parsed.dailyLogs || [],
-      };
-      return state;
-    } catch (e) {
-      console.error('Failed reading from LocalStorage:', e);
-      return fallback;
-    }
-  }
-
-  private writeLocalState(state: AppStateData, uid: string = this.activeUid): void {
-    if (uid !== this.activeUid) return;
-    this.cachedState = state;
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        localStorage.setItem(getUserStorageKey(uid), JSON.stringify(state));
-      } catch (err) {
-        console.error('Failed saving to LocalStorage:', err);
-      }
-    }
-    this.notifySubscribers(state);
-  }
-
-  private initFirebaseSync(): void {
-    const generation = ++this.syncGeneration;
-    const targetUid = this.activeUid;
-
-    if (this.firestoreUnsubscribe) {
-      this.firestoreUnsubscribe();
-      this.firestoreUnsubscribe = null;
-    }
-
-    const db = getFirebaseDb();
-    if (!db) {
-      this.isCloudActive = false;
+    if (!supabase) {
+      this.updateSyncSnapshot({ status: 'offline', error: 'Supabase client not configured' });
       return;
     }
 
-    try {
-      const docRef = getUserProgressDocRef(db, targetUid);
+    const { data: remoteRow, error } = await supabase
+      .from('prep_progress')
+      .select('data, updated_at')
+      .eq('user_id', cleaned)
+      .maybeSingle();
 
-      // Check if user doc exists; if not, initialize their isolated doc from local state
-      getDoc(docRef)
-        .then((snapshot) => {
-          if (generation !== this.syncGeneration || targetUid !== this.activeUid) return;
-          if (!snapshot.exists()) {
-            void this.pushToFirestore(this.cachedState, targetUid, generation);
-          }
-        })
-        .catch((err) => {
-          if (generation !== this.syncGeneration || targetUid !== this.activeUid) return;
-          console.warn('Initial Firestore read error:', err);
+    if (generation !== this.syncGeneration || this.activeUid !== cleaned) {
+      return;
+    }
+
+    if (error) {
+      this.updateSyncSnapshot({
+        status: 'offline',
+        error: error.message,
+      });
+      if (this.isDirty) {
+        this.scheduleBackoffRetry();
+      }
+      return;
+    }
+
+    if (remoteRow) {
+      const remoteState = normalizeAppState(remoteRow.data);
+      const remoteUpdatedAt = remoteRow.updated_at;
+
+      if (!localEnvelope || !localEnvelope.dirty) {
+        this.cachedState = remoteState;
+        this.baseRemoteUpdatedAt = remoteUpdatedAt;
+        this.isDirty = false;
+        this.writeLocalEnvelope(cleaned, {
+          version: 2,
+          data: remoteState,
+          baseRemoteUpdatedAt: remoteUpdatedAt,
+          dirty: false,
         });
-
-      // Listen in real-time on this student's isolated document
-      this.firestoreUnsubscribe = onSnapshot(
-        docRef,
-        (snapshot) => {
-          if (generation !== this.syncGeneration || targetUid !== this.activeUid) return;
-          if (snapshot.exists()) {
-            this.isCloudActive = true;
-            const remoteData = snapshot.data() as Partial<AppStateData>;
-            const currentLocal = this.readLocalState(targetUid);
-            const defaults = getDefaultInitialState();
-            const merged: AppStateData = {
-              ...defaults,
-              ...currentLocal,
-              ...remoteData,
-              dsaItems: {
-                ...currentLocal.dsaItems,
-                ...(remoteData.dsaItems || {}),
-              },
-              milestones: {
-                ...defaults.milestones,
-                ...(currentLocal.milestones || {}),
-                ...(remoteData.milestones || {}),
-              },
-              studySessions: remoteData.studySessions || currentLocal.studySessions || [],
-              dailyLogs: remoteData.dailyLogs || currentLocal.dailyLogs || [],
-              activityLogs: {
-                ...(currentLocal.activityLogs || {}),
-                ...(remoteData.activityLogs || {}),
-              },
-            };
-            this.writeLocalState(merged, targetUid);
-          } else {
-            void this.pushToFirestore(this.cachedState, targetUid, generation);
-          }
-        },
-        (err) => {
-          if (generation !== this.syncGeneration || targetUid !== this.activeUid) return;
-          console.warn('Firestore snapshot listener error:', err);
-          this.isCloudActive = false;
-        }
-      );
-
-      this.isCloudActive = true;
-    } catch (err) {
-      console.error('Error starting Firebase sync:', err);
-      this.isCloudActive = false;
-    }
-  }
-
-  reconnectCloud(): void {
-    this.initFirebaseSync();
-  }
-
-  private async pushToFirestore(
-    state: AppStateData,
-    targetUid: string = this.activeUid,
-    generation: number = this.syncGeneration,
-    overwrite = false
-  ): Promise<void> {
-    const db = getFirebaseDb();
-    if (!db) return;
-    if (generation !== this.syncGeneration || targetUid !== this.activeUid) return;
-
-    try {
-      const docRef = getUserProgressDocRef(db, targetUid);
-      // Remove any undefined values by serializing cleanly
-      const cleanData = JSON.parse(JSON.stringify(state));
-      if (overwrite) {
-        await setDoc(docRef, cleanData);
+        this.updateSyncSnapshot({
+          status: 'saved',
+          lastSyncedAt: remoteUpdatedAt,
+          error: null,
+        });
+        this.notifySubscribers(remoteState);
+      } else if (localEnvelope.baseRemoteUpdatedAt === remoteUpdatedAt) {
+        // Offline local edits sit cleanly on top of the exact remote revision -> push local
+        this.cachedState = localEnvelope.data;
+        this.baseRemoteUpdatedAt = remoteUpdatedAt;
+        this.isDirty = true;
+        await this.pushToSupabase(cleaned, generation);
       } else {
-        await setDoc(docRef, cleanData, { merge: true });
+        // True conflict: remote changed elsewhere while local cache had unpushed edits.
+        // Adopt remote and preserve local copy under campusconnect_prep_<uid>_conflict_backup.
+        const backup = this.writeConflictBackup(
+          cleaned,
+          localEnvelope.data,
+          localEnvelope.baseRemoteUpdatedAt
+        );
+        this.cachedState = remoteState;
+        this.baseRemoteUpdatedAt = remoteUpdatedAt;
+        this.isDirty = false;
+        this.writeLocalEnvelope(cleaned, {
+          version: 2,
+          data: remoteState,
+          baseRemoteUpdatedAt: remoteUpdatedAt,
+          dirty: false,
+        });
+        this.updateSyncSnapshot({
+          status: 'saved',
+          lastSyncedAt: remoteUpdatedAt,
+          error: null,
+          conflictBackupAvailable: true,
+          conflictBackupSavedAt: backup.savedAt,
+        });
+        this.notifySubscribers(remoteState);
       }
-      if (generation === this.syncGeneration && targetUid === this.activeUid) {
-        this.isCloudActive = true;
+      return;
+    }
+
+    // Remote row is empty (null)
+    if (localEnvelope && (localEnvelope.dirty || hasMeaningfulProgress(localEnvelope.data))) {
+      this.cachedState = localEnvelope.data;
+      this.isDirty = true;
+      await this.pushToSupabase(cleaned, generation);
+      return;
+    }
+
+    // One-time migration from legacy campusconnect_prep_guest key (only when remote row is empty)
+    const guestData = this.readGuestData();
+    if (guestData) {
+      this.cachedState = guestData;
+      this.isDirty = true;
+      this.writeLocalEnvelope(cleaned, {
+        version: 2,
+        data: guestData,
+        baseRemoteUpdatedAt: null,
+        dirty: true,
+      });
+      this.notifySubscribers(guestData);
+
+      const uploaded = await this.pushToSupabase(cleaned, generation);
+      if (uploaded) {
+        this.clearGuestData();
       }
-    } catch (err) {
-      console.warn('Failed pushing to Firestore:', err);
+      return;
+    }
+
+    // Clean initial state with empty remote row
+    const clean = getDefaultInitialState();
+    this.cachedState = clean;
+    this.baseRemoteUpdatedAt = null;
+    this.isDirty = false;
+    this.writeLocalEnvelope(cleaned, {
+      version: 2,
+      data: clean,
+      baseRemoteUpdatedAt: null,
+      dirty: false,
+    });
+    this.updateSyncSnapshot({
+      status: 'saved',
+      lastSyncedAt: null,
+      error: null,
+    });
+    this.notifySubscribers(clean);
+  }
+
+  private async pushToSupabase(
+    targetUid: string,
+    generation: number
+  ): Promise<boolean> {
+    if (!supabase || generation !== this.syncGeneration || this.activeUid !== targetUid) {
+      return false;
+    }
+    if (!this.cachedState) return true;
+
+    const revisionAtStart = this.localRevision;
+    const payloadData = this.cachedState;
+
+    this.updateSyncSnapshot({ status: 'saving', error: null });
+
+    const { data, error } = await supabase
+      .from('prep_progress')
+      .upsert(
+        {
+          user_id: targetUid,
+          data: toJsonPayload(payloadData),
+        },
+        { onConflict: 'user_id' }
+      )
+      .select('updated_at')
+      .single();
+
+    if (generation !== this.syncGeneration || this.activeUid !== targetUid) {
+      return false;
+    }
+
+    if (error || !data) {
+      this.updateSyncSnapshot({
+        status: 'offline',
+        error: error?.message || 'Unable to sync progress to cloud.',
+      });
+      this.scheduleBackoffRetry();
+      return false;
+    }
+
+    const serverUpdatedAt = data.updated_at;
+    this.baseRemoteUpdatedAt = serverUpdatedAt;
+    this.retryAttempt = 0;
+
+    if (this.localRevision === revisionAtStart) {
+      this.isDirty = false;
+      this.writeLocalEnvelope(targetUid, {
+        version: 2,
+        data: payloadData,
+        baseRemoteUpdatedAt: serverUpdatedAt,
+        dirty: false,
+      });
+      this.updateSyncSnapshot({
+        status: 'saved',
+        lastSyncedAt: serverUpdatedAt,
+        error: null,
+      });
+    } else {
+      // Another edit happened while this upsert was in flight; stay dirty and re-schedule
+      this.writeLocalEnvelope(targetUid, {
+        version: 2,
+        data: this.cachedState,
+        baseRemoteUpdatedAt: serverUpdatedAt,
+        dirty: true,
+      });
+      this.scheduleDebouncedSave();
+    }
+
+    return true;
+  }
+
+  private scheduleDebouncedSave(): void {
+    if (!this.activeUid) return;
+
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+
+    if (this.debounceTimer !== null) {
+      window.clearTimeout(this.debounceTimer);
+    }
+
+    this.debounceTimer = window.setTimeout(() => {
+      void this.flushPending();
+    }, DEBOUNCE_MS);
+
+    if (this.maxWaitTimer === null) {
+      this.maxWaitTimer = window.setTimeout(() => {
+        void this.flushPending();
+      }, MAX_WAIT_MS);
     }
   }
 
-  private saveState(state: AppStateData, overwriteRemote = false): void {
-    this.writeLocalState(state);
-    if (this.isCloudActive) {
-      void this.pushToFirestore(state, this.activeUid, this.syncGeneration, overwriteRemote);
-    }
+  private scheduleBackoffRetry(): void {
+    if (!this.activeUid || !this.isDirty) return;
+    if (this.retryTimer !== null) return;
+
+    const delay =
+      BACKOFF_DELAYS_MS[Math.min(this.retryAttempt, BACKOFF_DELAYS_MS.length - 1)];
+    this.retryAttempt += 1;
+
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      if (this.activeUid && this.isDirty) {
+        void this.flushPending();
+      }
+    }, delay);
   }
 
-  private notifySubscribers(state: AppStateData): void {
+  async flushPending(): Promise<boolean> {
+    if (!this.activeUid) return true;
+    if (this.inFlightFlush) {
+      return this.inFlightFlush;
+    }
+    if (!this.isDirty) return true;
+
+    this.clearTimers();
+    const uid = this.activeUid;
+    const generation = this.syncGeneration;
+
+    const run = this.pushToSupabase(uid, generation).finally(() => {
+      if (this.inFlightFlush === run) {
+        this.inFlightFlush = null;
+      }
+    });
+    this.inFlightFlush = run;
+    return run;
+  }
+
+  async restoreConflictBackup(): Promise<boolean> {
+    if (!this.activeUid) return false;
+    const uid = this.activeUid;
+    const backup = this.readConflictBackup(uid);
+    if (!backup) return false;
+
+    this.saveState(backup.data);
+    this.removeConflictBackup(uid);
+    this.updateSyncSnapshot({
+      conflictBackupAvailable: false,
+      conflictBackupSavedAt: null,
+    });
+    return this.flushPending();
+  }
+
+  dismissConflictBackup(): void {
+    if (!this.activeUid) return;
+    this.removeConflictBackup(this.activeUid);
+    this.updateSyncSnapshot({
+      conflictBackupAvailable: false,
+      conflictBackupSavedAt: null,
+    });
+  }
+
+  private saveState(state: AppStateData): void {
+    if (!this.activeUid) return;
+    this.cachedState = state;
+    this.isDirty = true;
+    this.localRevision += 1;
+
+    this.writeLocalEnvelope(this.activeUid, {
+      version: 2,
+      data: state,
+      baseRemoteUpdatedAt: this.baseRemoteUpdatedAt,
+      dirty: true,
+    });
+
+    this.updateSyncSnapshot({ status: 'saving', error: null });
+    this.notifySubscribers(state);
+    this.scheduleDebouncedSave();
+  }
+
+  private notifySubscribers(state: AppStateData | null): void {
     this.subscribers.forEach((cb) => {
       try {
         cb(state);
@@ -460,7 +832,15 @@ export class HybridProgressRepo implements ProgressRepo {
     });
   }
 
-  async getAll(): Promise<AppStateData> {
+  async getAll(): Promise<AppStateData | null> {
+    return this.cachedState;
+  }
+
+  private getRequiredState(): AppStateData | null {
+    if (!this.activeUid) return null;
+    if (!this.cachedState) {
+      this.cachedState = getDefaultInitialState();
+    }
     return this.cachedState;
   }
 
@@ -491,7 +871,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async addDailyLog(input: NewDailyLogInput): Promise<DailyLogEntry | null> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return null;
     const currentLogs = state.dailyLogs || [];
     if (isDuplicateRecentLog(currentLogs, input)) {
       return null;
@@ -513,7 +894,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async deleteDailyLog(id: string): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const nextLogs = (state.dailyLogs || []).filter((l) => l.id !== id);
     this.saveState({
       ...state,
@@ -522,8 +904,9 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async updateItem(itemId: string, status: ItemStatus, notes?: string): Promise<void> {
-    const state = this.cachedState;
-    const existing = state.dsaItems[itemId] || { status: 'pending' };
+    const state = this.getRequiredState();
+    if (!state) return;
+    const existing = state.dsaItems[itemId] || { status: 'pending' as ItemStatus };
     const nowDate = new Date();
     const now = nowDate.toISOString();
     const today = getLocalDateString(nowDate);
@@ -604,7 +987,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async updateMilestoneConcept(milestoneId: string, conceptId: string, done: boolean): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const milestone = state.milestones[milestoneId];
     if (!milestone) return;
 
@@ -646,7 +1030,8 @@ export class HybridProgressRepo implements ProgressRepo {
     milestoneId: string,
     proofUpdate: { done: boolean; repoUrl?: string; liveUrl?: string }
   ): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const milestone = state.milestones[milestoneId];
     if (!milestone) return;
 
@@ -660,7 +1045,11 @@ export class HybridProgressRepo implements ProgressRepo {
           action: `Verified ${area} Proof`,
           title: `M${milestone.order}: ${milestone.title}`,
           subtitle: milestone.proof.description,
-          link: proofUpdate.liveUrl || proofUpdate.repoUrl || milestone.proof.liveUrl || milestone.proof.repoUrl,
+          link:
+            proofUpdate.liveUrl ||
+            proofUpdate.repoUrl ||
+            milestone.proof.liveUrl ||
+            milestone.proof.repoUrl,
         }
       : null;
 
@@ -685,7 +1074,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async updateCsTopic(topicId: string, completed: boolean, notes?: string): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const today = getLocalDateString();
     const targetTopic = state.csFundTopics.find((t) => t.id === topicId);
     const nextTopics = state.csFundTopics.map((t) => {
@@ -723,11 +1113,13 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async addProject(project: Omit<ProjectItem, 'id'>): Promise<ProjectItem> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
     const newProject: ProjectItem = {
       ...project,
       id: `proj-${Date.now()}`,
     };
+    if (!state) return newProject;
+
     const { dailyLogs, activityLogs } = this.withAppendedLog(
       state,
       {
@@ -750,7 +1142,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async updateProject(id: string, updates: Partial<ProjectItem>): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const existing = state.projects.find((p) => p.id === id);
     const newlyShipped = updates.status === 'Completed' && existing?.status !== 'Completed';
     const { dailyLogs, activityLogs } = this.withAppendedLog(
@@ -776,7 +1169,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async deleteProject(id: string): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     this.saveState({
       ...state,
       projects: state.projects.filter((p) => p.id !== id),
@@ -784,11 +1178,13 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async addApplication(app: Omit<JobApplication, 'id'>): Promise<JobApplication> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
     const newApp: JobApplication = {
       ...app,
       id: `app-${Date.now()}`,
     };
+    if (!state) return newApp;
+
     const { dailyLogs, activityLogs } = this.withAppendedLog(
       state,
       {
@@ -811,7 +1207,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async updateApplication(id: string, updates: Partial<JobApplication>): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const existing = state.applications.find((a) => a.id === id);
     const statusChanged = updates.status && existing && updates.status !== existing.status;
     const { dailyLogs, activityLogs } = this.withAppendedLog(
@@ -835,7 +1232,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async deleteApplication(id: string): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     this.saveState({
       ...state,
       applications: state.applications.filter((a) => a.id !== id),
@@ -843,7 +1241,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async recordActivity(date?: string, countIncrement = 1): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const day = date || getLocalDateString();
     const current = state.activityLogs[day] || 0;
     this.saveState({
@@ -856,12 +1255,14 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async addStudySession(session: Omit<StudySession, 'id' | 'createdAt'>): Promise<StudySession> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
     const newSession: StudySession = {
       ...session,
       id: `study-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       createdAt: new Date().toISOString(),
     };
+    if (!state) return newSession;
+
     const currentSessions = state.studySessions || [];
     const nextSessions = [newSession, ...currentSessions];
 
@@ -888,7 +1289,8 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async deleteStudySession(id: string): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     const currentSessions = state.studySessions || [];
     const nextSessions = currentSessions.filter((s) => s.id !== id);
     this.saveState({
@@ -898,20 +1300,17 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async exportData(): Promise<string> {
-    return JSON.stringify(this.cachedState, null, 2);
+    return JSON.stringify(this.cachedState ?? getDefaultInitialState(), null, 2);
   }
 
   async importData(jsonString: string): Promise<boolean> {
+    if (!this.activeUid) return false;
     try {
-      const parsed = JSON.parse(jsonString);
+      const parsed: unknown = JSON.parse(jsonString);
       if (typeof parsed !== 'object' || !parsed) return false;
-      const nextState = {
-        ...getDefaultInitialState(),
-        ...parsed,
-        studySessions: parsed.studySessions || [],
-        dailyLogs: parsed.dailyLogs || [],
-      };
+      const nextState = normalizeAppState(parsed);
       this.saveState(nextState);
+      await this.flushPending();
       return true;
     } catch {
       return false;
@@ -919,19 +1318,22 @@ export class HybridProgressRepo implements ProgressRepo {
   }
 
   async resetAll(): Promise<void> {
+    if (!this.activeUid) return;
     const fresh = getDefaultInitialState();
-    this.saveState(fresh, true);
+    this.saveState(fresh);
+    await this.flushPending();
   }
 
   async setTheme(theme: 'light' | 'dark'): Promise<void> {
-    const state = this.cachedState;
+    const state = this.getRequiredState();
+    if (!state) return;
     this.saveState({
       ...state,
       theme,
     });
   }
 
-  subscribe(callback: (data: AppStateData) => void): () => void {
+  subscribe(callback: (data: AppStateData | null) => void): () => void {
     this.subscribers.add(callback);
     callback(this.cachedState);
     return () => {
@@ -941,4 +1343,4 @@ export class HybridProgressRepo implements ProgressRepo {
 }
 
 // Singleton repository instance
-export const progressRepo: ProgressRepo = new HybridProgressRepo();
+export const progressRepo: ProgressRepo = new SupabaseProgressRepo();

@@ -33,47 +33,143 @@
 
 ## 3. Database Schema & RLS Policies
 
-### Phase 0: `public.profiles` (`0001_profiles.sql`)
+### Phase 0 → Phase 2 Profile Split: `public.profiles` & `public.profile_private` (`0001_profiles.sql`, `0007_teammates.sql`)
 
-| Column | Type | Constraints / Default | Notes |
+| Column (`public.profiles`) | Type | Constraints / Default | Notes |
 |---|---|---|---|
 | `id` | `uuid` | `PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE` | Matches Supabase Auth UID |
-| `email` | `text` | `NOT NULL` | `@rvce.edu.in` enforced on `auth.users` |
 | `full_name` | `text` | nullable | Pre-filled from Google metadata |
-| `usn` | `text` | `UNIQUE` | Uppercase student USN (e.g. `1RV23CS001`) |
-| `department` | `text` | nullable | RVCE department code (e.g. `CSE`, `ISE`, `ECE`) |
+| `usn` | `text` | `UNIQUE` | Public uppercase student USN (e.g. `1RV23CS001`) |
+| `department` | `text` | nullable | RVCE department code (`CSE`, `ISE`, `CSE-AIML`, `CSE-CY`, `CSE-DS`, etc.) |
 | `year` | `int` | `CHECK (year BETWEEN 1 AND 4)` | Year of study |
-| `phone` | `text` | nullable | Required in onboarding (used later in Marketplace post-approval) |
 | `bio` | `text` | nullable | Short student bio |
 | `skills` | `text[]` | `DEFAULT '{}'` | Skill tags |
 | `avatar_url` | `text` | nullable | Pre-filled from Google metadata |
+| `looking_for_team` | `boolean` | `NOT NULL DEFAULT false` | Opt-in flag for Teammate Finder student directory |
 | `onboarded` | `boolean` | `DEFAULT false` | Set `true` on onboarding completion |
 | `created_at` | `timestamptz` | `DEFAULT now()` | Account creation time |
 
+| Column (`public.profile_private`) | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `user_id` | `uuid` | `PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE` | Owner-only private contact data |
+| `email` | `text` | `NOT NULL` | `@rvce.edu.in` email (moved from `profiles` in `0007_teammates.sql`) |
+| `phone` | `text` | nullable | Private phone number (used later in Marketplace post-approval) |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Maintained by `trg_profile_private_updated_at` |
+
+> **Deploy-Order Caveat (`0007_teammates.sql`)**: Migration `0007_teammates.sql` copies `email` and `phone` into `profile_private`, asserts matching row counts inside the transaction, and drops `profiles.email` and `profiles.phone`. Always push `0007_teammates.sql` alongside deploying the updated frontend so stale clients do not query dropped columns.
+
 **Triggers**:
-- `on_auth_user_created` (`AFTER INSERT ON auth.users`): inserts row into `public.profiles`.
+- `on_auth_user_created` (`AFTER INSERT ON auth.users`): inserts row into `public.profiles` and inserts `(user_id, email)` into `public.profile_private`.
 - `enforce_rvce_email` (`BEFORE INSERT ON auth.users`, `0002_domain_lock.sql`): rejects non-`@rvce.edu.in` emails.
 
-**Grants (`0003_profiles_grants.sql`)**:
-- Explicit least-privilege Postgres grants: `GRANT USAGE ON SCHEMA public TO authenticated;` and `GRANT SELECT, UPDATE ON TABLE public.profiles TO authenticated;` (required when migrations are pushed via Supabase CLI v3's temporary `cli_login_postgres` role).
-
-**RLS Policies (`public.profiles`)**:
-- RLS enabled (`ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY`).
-- `profiles readable by authenticated` (`SELECT`, `TO authenticated`, `USING (true)`): logged-in RVCE peers can view student profiles across modules.
-- `users update own profile` (`UPDATE`, `TO authenticated`, `USING (auth.uid() = id) WITH CHECK (auth.uid() = id)`): students can edit only their own profile.
-- No direct client `INSERT` or `DELETE` policies; rows are created by `handle_new_user()` and removed via `ON DELETE CASCADE` on `auth.users`.
+**Grants & RLS**:
+- `public.profiles`: `SELECT` (`TO authenticated`, `USING (true)`), `UPDATE` (`auth.uid() = id`).
+- `public.profile_private`: `SELECT`, `INSERT`, `UPDATE` (`TO authenticated`, strictly `user_id = auth.uid()`); `GRANT SELECT, INSERT, UPDATE ON TABLE public.profile_private TO authenticated;`.
 
 ---
 
-## 4. Routing Map (Phase 0)
+### Phase 1a: Academic Library Framework (`0004_library.sql`, `0005_fix_year2_subjects.sql`)
+
+#### `public.subjects`
+Curriculum folder tree (seeded with fixed UUIDs for Year 1 Physics Cycle, Year 1 Chemistry Cycle, and Year 2 `CSE`/`CSE-AIML`/`CSE-CY`/`CSE-DS`; Years 3–4 have no rows yet).
+- Year 2 common (`CSE`, `CSE-AIML`, `CSE-CY`, `CSE-DS`): `Maths`, `DSA`, `Operating Systems`, `Basket Course` (`Materials Science`, `Environmental Science`, `Bio-inspired`), `Design Thinking Lab (DTL)`.
+- Year 2 branch-specific (`0005_fix_year2_subjects.sql`): `ADLD` (`CSE`, `CSE-CY`, `CSE-DS`), `FCPS (Fundamentals of Cyber Physical Systems)` (`CSE-AIML`), `Quantum Computing` (`CSE`, `CSE-AIML`, `CSE-DS`), `Cryptography` (`CSE-CY`).
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Fixed UUIDs for seeded rows |
+| `year` | `int` | `NOT NULL CHECK (year BETWEEN 1 AND 4)` | Academic year |
+| `cycle` | `text` | `NULL CHECK (cycle IS NULL OR cycle IN ('physics', 'chemistry'))` | Non-null only for `year = 1` |
+| `semester` | `int` | `NULL CHECK (semester IS NULL OR semester BETWEEN 1 AND 8)` | Nullable (`NULL` for Year 2 until finalized) |
+| `branches` | `text[]` | `NOT NULL DEFAULT '{}'` | Empty `'{}'` = all branches |
+| `name` | `text` | `NOT NULL` | Folder display name |
+| `credits` | `int` | `NULL` | Credits for Year 1 top-level folders; `NULL` for Year 2 |
+| `parent_id` | `uuid` | `NULL REFERENCES public.subjects(id) ON DELETE CASCADE` | Option sub-folder parent |
+| `sort_order` | `int` | `NOT NULL DEFAULT 0` | Display order |
+
+- Unique constraint: `UNIQUE NULLS NOT DISTINCT (parent_id, name, year, cycle)`.
+- RLS: `SELECT` for `authenticated` (`USING (true)`), no client writes; `GRANT SELECT ON TABLE public.subjects TO authenticated`.
+
+#### `public.resources` & `public.resource_items`
+- `public.resources`: `id`, `title` (3–160 chars), `description` (<= 2000 chars), `subject_id -> subjects(id) ON DELETE RESTRICT`, `type` (`notes | pyq | ppt | book | placement | link`), `tags text[]`, `uploader_id -> profiles(id) DEFAULT auth.uid()`, `is_hidden boolean DEFAULT false`, `created_at`, `updated_at`.
+  - No free-text `subject`, `department`, or `semester` columns.
+  - Triggers: `trg_resources_updated_at` (`BEFORE UPDATE` sets `updated_at = now()`) and `trg_resources_enforce_leaf_subject` (`BEFORE INSERT OR UPDATE OF subject_id` rejects subjects that have child option sub-folders).
+  - RLS: `SELECT` (`is_hidden = false OR uploader_id = auth.uid()`), `INSERT` (`uploader_id = auth.uid()`), `UPDATE`/`DELETE` (`uploader_id = auth.uid()`).
+- `public.resource_items`: `id`, `resource_id -> resources(id) ON DELETE CASCADE`, `kind ('file' | 'link')`, `file_path`, `url` (`CHECK (url IS NULL OR url ~ '^https?://')`), `label`, `size_bytes` (`<= 10485760`), `created_at`.
+  - RLS: `SELECT` when parent resource is visible/owned; `INSERT`/`UPDATE`/`DELETE` only when parent resource `uploader_id = auth.uid()`.
+- `public.resource_votes`: `(resource_id, user_id)` PK. RLS: `SELECT` for `authenticated` (`USING (true)`), `INSERT`/`DELETE` for `user_id = auth.uid()`.
+- `public.resource_bookmarks`: `(resource_id, user_id)` PK. RLS: `SELECT`/`INSERT`/`DELETE` only `user_id = auth.uid()`.
+- `public.reports`: `id`, `target_type`, `target_id`, `reporter_id DEFAULT auth.uid()`, `reason`, `status DEFAULT 'open'`, `created_at`, unique `(target_type, target_id, reporter_id)`. RLS: `INSERT` only (`reporter_id = auth.uid()`), no client `SELECT` until Phase 5 admin moderation.
+- View `public.resources_with_stats` (`WITH (security_invoker = true)`): joins `resources`, `profiles`, `subjects`, exposing `vote_count`, `item_count`, `has_voted`, `has_bookmarked`.
+- Atomic RPCs (`SECURITY INVOKER`):
+  - `public.create_resource_with_items(p_title, p_description, p_subject_id, p_type, p_tags, p_items)`
+  - `public.update_resource_with_items(p_resource_id, p_title, p_description, p_subject_id, p_type, p_tags, p_items)`
+  - Both enforce leaf-only `subject_id`, reject non-empty/oversized item counts, verify `url ~ '^https?://'` for links, and reject any `file_path` not starting with `auth.uid()::text || '/'` (or lacking `.pdf`).
+
+#### Storage Bucket `resources`
+- Private bucket (`public = false`, `file_size_limit = 10485760` bytes / 10 MB, `allowed_mime_types = ARRAY['application/pdf']`).
+- Path format: `{user_id}/{uuid}.pdf`.
+- `storage.objects` policies:
+  - `SELECT` for `authenticated` (`bucket_id = 'resources'`, accessed via signed URLs).
+  - `INSERT` for `authenticated` restricted to own `{user_id}/` folder and `.pdf` extension.
+  - `UPDATE` / `DELETE` for `authenticated` restricted to own `{user_id}/` folder.
+
+---
+
+### Phase 1b: PrepTracker Supabase Persistence (`0006_prep_progress.sql`)
+
+#### `public.prep_progress`
+Stores each student's PrepTracker progress JSON in Postgres, replacing localStorage-only / Firebase persistence (`firebase` package and `src/lib/firebase.ts` removed).
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `user_id` | `uuid` | `PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE` | Matches authenticated student |
+| `data` | `jsonb` | `NOT NULL` | Full `AppStateData` snapshot |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Maintained by `trg_prep_progress_updated_at` (`BEFORE UPDATE`) |
+
+- **RLS Policies**: `SELECT`, `INSERT`, and `UPDATE` for `authenticated` restricted strictly to `user_id = auth.uid()` (with `WITH CHECK (user_id = auth.uid())`).
+- **Grants**: `GRANT SELECT, INSERT, UPDATE ON TABLE public.prep_progress TO authenticated;`, `GRANT ALL ON TABLE public.prep_progress TO service_role;`.
+- **Sync & Conflict Strategy (`src/lib/storage.ts`, `src/store/useAppStore.ts`)**:
+  - `activeUid` is strictly `session.user.id` (no `'guest'` fallback after login); sign-out awaits `flushPending()` before `supabase.auth.signOut()` and clears in-memory Zustand state.
+  - `localStorage` (`campusconnect_prep_${user_id}`) stores `{ version: 2, data, baseRemoteUpdatedAt, dirty }` as an offline cache.
+  - Writes debounce at `1.5s` (`maxWait: 10s`), flush on `visibilitychange` (`hidden`) and `pagehide`, upsert (`onConflict: 'user_id'`), and retry failed saves with exponential backoff. `importData` and `resetAll` flush immediately.
+  - True conflict detection compares `localCache.baseRemoteUpdatedAt !== remote.updated_at` (never client clock vs server clock): adopts remote, saves the local copy under `campusconnect_prep_${user_id}_conflict_backup`, and shows a dismissible banner with **"Restore my offline copy"**.
+  - One-time migration uploads `campusconnect_prep_guest` only when the user's remote `prep_progress` row is empty and deletes `campusconnect_prep_guest` only after a confirmed successful upsert.
+
+---
+
+### Phase 2: Project Teammate Finder (`0007_teammates.sql`)
+
+- **`public.projects`**: `id`, `owner_id -> profiles(id) DEFAULT auth.uid()`, `title` (2–120 chars), `description` (<= 1500 chars), `tech text[]`, `repo_url` (`^https?://`), `live_url` (`^https?://`), `created_at`.
+  - RLS: `SELECT` all `authenticated`; `INSERT`/`UPDATE`/`DELETE` only `owner_id = auth.uid()`.
+- **`public.teams`**: `id`, `name` (2–100 chars), `description` (<= 1500 chars), `needed_skills text[]`, `looking boolean DEFAULT true`, `max_size int DEFAULT 4 CHECK (max_size BETWEEN 2 AND 8)`, `owner_id -> profiles(id)`, `created_at`.
+  - Grants: `SELECT`, `DELETE`, and column-level `UPDATE (name, description, needed_skills, looking, max_size)` to `authenticated` (`owner_id` changes only via `transfer_ownership`; creation only via `create_team`).
+  - Triggers: `trg_teams_max_size_floor` prevents shrinking `max_size` below member count; `trg_teams_cancel_pending_on_delete` marks pending requests `'cancelled'` before cascade delete.
+- **`public.team_members`**: `(team_id, user_id)` PK, `role` (`'owner' | 'member'`), `joined_at`. Supports a student belonging to multiple teams.
+  - RLS & Grants: `SELECT` only for `authenticated`; zero client `INSERT`/`UPDATE`/`DELETE` policies or grants (RPC-only).
+- **`public.team_requests`**: `id`, `team_id -> teams(id) ON DELETE CASCADE`, `user_id -> profiles(id) ON DELETE CASCADE`, `kind ('invite' | 'request')`, `status ('pending' | 'accepted' | 'declined' | 'cancelled')`, `message` (<= 500 chars), `created_at`, `responded_at`.
+  - Unique partial index `team_requests_one_pending_idx` on `(team_id, user_id) WHERE (status = 'pending')`.
+  - Trigger `trg_team_requests_not_own_team` prevents requesting/inviting own team.
+  - RLS & Grants: `SELECT` visible only to `user_id = auth.uid()` or team `owner_id = auth.uid()`. `GRANT SELECT` only; zero client write grants/policies (RPC-only).
+- **Views (`security_invoker = true`)**: `public.teams_directory` and `public.students_directory` (`onboarded = true AND looking_for_team = true`, exposing zero private contact fields) for server-side 20/page `.range()` pagination and skill filtering.
+- **RPCs (`SECURITY DEFINER`, `SET search_path = public`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)**:
+  `create_team`, `send_team_request`, `send_team_invite`, `respond_to_request` (locks team `FOR UPDATE`, checks capacity, auto-cancels remaining pending requests when full), `cancel_request`, `leave_team` (requires transfer when other members exist; deletes solo team), `remove_member`, `transfer_ownership` (updates both `teams.owner_id` and `team_members.role`).
+
+---
+
+## 4. Routing Map (Phase 2)
 
 | Route | Guard | Page / Behavior |
 |---|---|---|
 | `/login` | Public (redirects away if already authenticated) | Google OAuth sign-in + friendly `error_description` handling |
-| `/onboarding` | Authenticated + `!onboarded` | Zod-validated profile completion form |
+| `/onboarding` | Authenticated + `!onboarded` | Zod-validated profile completion form (`phone` -> `profile_private`) |
 | `/` | Authenticated + Onboarded | Redirects to `/library` |
-| `/library` | Authenticated + Onboarded | Academic Library home (Phase 1 preview + CSE Placement Prep entry) |
-| `/library/placement-prep` | Authenticated + Onboarded | PrepTracker Dashboard (local per-uid cache until Phase 1 Supabase sync) |
+| `/library` | Authenticated + Onboarded | Academic Library Home (`Browse` / `My Uploads` / `Saved`, My Folders via `getSubjectsForProfile`, Browse other years switcher, PrepTracker entry) |
+| `/library/subjects/:subjectId` | Authenticated + Onboarded | Subject Folder view (option sub-folders or resource list with search, type filter, sort by votes/newest) |
+| `/library/upload` | Authenticated + Onboarded | Tree-selected resource upload form (multiple `%PDF-`-verified PDFs + multiple links) |
+| `/library/resources/:resourceId` | Authenticated + Onboarded | Resource Detail (PDF signed-URL preview/open/download, upvote, bookmark, report, owner edit/delete) |
+| `/library/resources/:resourceId/edit` | Authenticated + Onboarded | Owner edit form for existing resource & attachments |
+| `/library/placement-prep` | Authenticated + Onboarded | PrepTracker Dashboard (Supabase `prep_progress` sync + per-uid offline cache) |
 | `/library/placement-prep/dsa` | Authenticated + Onboarded | PrepTracker DSA Practice (`0 / 682` clean initial state) |
 | `/library/placement-prep/development` | Authenticated + Onboarded | PrepTracker Development Roadmap |
 | `/library/placement-prep/ai-tools` | Authenticated + Onboarded | PrepTracker AI & Tools Roadmap |
@@ -82,17 +178,16 @@
 | `/library/placement-prep/internships` | Authenticated + Onboarded | PrepTracker Internships & Drives |
 | `/library/placement-prep/activity` | Authenticated + Onboarded | PrepTracker Daily Activity Log |
 | `/library/placement-prep/settings` | Authenticated + Onboarded | PrepTracker Backup / Export / Appearance Settings |
-| `/teammates` | Authenticated + Onboarded | Coming Soon placeholder (Phase 2) |
+| `/teammates` | Authenticated + Onboarded | Project Teammate Finder (`Teams` / `Students` / `Inbox` / `My Teams`, 20/page pagination) |
+| `/teammates/:teamId` | Authenticated + Onboarded | Team Detail (roster, join request, owner edit/remove/transfer/delete, leave) |
 | `/doubts` | Authenticated + Onboarded | Coming Soon placeholder (Phase 3) |
 | `/marketplace` | Authenticated + Onboarded | Coming Soon placeholder (Phase 4) |
-| `/profile` | Authenticated + Onboarded | View & edit student profile + sign out |
+| `/profile` | Authenticated + Onboarded | View & edit student profile, private phone, `looking_for_team`, portfolio projects + sign out |
 
 ---
 
 ## 5. Pending Migrations / Next Phases
 
-- **Phase 1**: `0004_library.sql` (`resources`, `resource_items`, `resource_votes`, `resource_bookmarks`, `reports`, `prep_progress`) + `resources` storage bucket + migrate `src/lib/storage.ts` from `guest`/localStorage-only to Supabase `prep_progress` keyed by `session.user.id` and remove Firebase package.
-- **Phase 2**: `0004_teammates.sql`
-- **Phase 3**: `0005_doubts.sql`
-- **Phase 4**: `0006_marketplace.sql`
+- **Phase 3**: `0008_doubts.sql`
+- **Phase 4**: `0009_marketplace.sql`
 - **Phase 5**: Notifications, moderation/admin reports, seed data, full RLS/security audit.

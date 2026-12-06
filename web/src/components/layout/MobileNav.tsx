@@ -19,8 +19,14 @@ import {
   Compass,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useSession } from '../../features/auth/AuthContext';
+import { useTeamInbox } from '../../features/teammates/api';
 
 export const MobileNav: React.FC = () => {
+  const { user } = useSession();
+  const { data: inboxData } = useTeamInbox(user?.id);
+  const pendingTeammateCount = inboxData?.pendingIncomingCount ?? 0;
+
   const [isPrepDrawerOpen, setIsPrepDrawerOpen] = useState(false);
   const { getOverallReadiness } = useAppStore();
   const overall = getOverallReadiness();
@@ -137,11 +143,16 @@ export const MobileNav: React.FC = () => {
                 {({ isActive }) => (
                   <>
                     <div
-                      className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                      className={`relative flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                         isActive ? 'bg-coral-100 dark:bg-coral-950/50' : 'bg-transparent'
                       }`}
                     >
                       <Icon className="h-4 w-4" />
+                      {tab.path === '/teammates' && pendingTeammateCount > 0 && (
+                        <span className="absolute -top-1 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-coral-500 px-1 text-[9px] font-bold text-white">
+                          {pendingTeammateCount}
+                        </span>
+                      )}
                     </div>
                     <span className="text-[10px] tracking-tight mt-0.5">{tab.name}</span>
                   </>

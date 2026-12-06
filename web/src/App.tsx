@@ -5,7 +5,11 @@ import { AuthGuard } from './features/auth/AuthGuard';
 import { LoginPage } from './features/auth/LoginPage';
 import { OnboardingPage } from './features/auth/OnboardingPage';
 import { LibraryHomePage } from './features/library/LibraryHomePage';
-import { TeammatesComingSoon } from './features/teammates/TeammatesComingSoon';
+import { SubjectFolderPage } from './features/library/SubjectFolderPage';
+import { UploadResourcePage } from './features/library/UploadResourcePage';
+import { ResourceDetailPage } from './features/library/ResourceDetailPage';
+import { TeammatesPage } from './features/teammates/TeammatesPage';
+import { TeamDetailPage } from './features/teammates/TeamDetailPage';
 import { DoubtsComingSoon } from './features/doubts/DoubtsComingSoon';
 import { MarketplaceComingSoon } from './features/marketplace/MarketplaceComingSoon';
 import { ProfilePage } from './features/profile/ProfilePage';
@@ -33,6 +37,10 @@ export const App: React.FC = () => {
           <Route path="/" element={<AppLayout />}>
             <Route index element={<Navigate to="/library" replace />} />
             <Route path="library" element={<LibraryHomePage />} />
+            <Route path="library/subjects/:subjectId" element={<SubjectFolderPage />} />
+            <Route path="library/upload" element={<UploadResourcePage />} />
+            <Route path="library/resources/:resourceId" element={<ResourceDetailPage />} />
+            <Route path="library/resources/:resourceId/edit" element={<UploadResourcePage />} />
             <Route path="library/placement-prep">
               <Route index element={<DashboardPage />} />
               <Route path="dsa" element={<DsaPage />} />
@@ -80,7 +88,8 @@ export const App: React.FC = () => {
               element={<Navigate to="/library/placement-prep/internships" replace />}
             />
 
-            <Route path="teammates" element={<TeammatesComingSoon />} />
+            <Route path="teammates" element={<TeammatesPage />} />
+            <Route path="teammates/:teamId" element={<TeamDetailPage />} />
             <Route path="doubts" element={<DoubtsComingSoon />} />
             <Route path="marketplace" element={<MarketplaceComingSoon />} />
             <Route path="profile" element={<ProfilePage />} />

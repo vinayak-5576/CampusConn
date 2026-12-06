@@ -3,9 +3,9 @@ import { z } from 'zod';
 export const RVCE_DEPARTMENTS = [
   'CSE',
   'ISE',
-  'AIML',
-  'CS-DS',
-  'CS-CY',
+  'CSE-AIML',
+  'CSE-CY',
+  'CSE-DS',
   'ECE',
   'EEE',
   'ETE',
@@ -16,6 +16,19 @@ export const RVCE_DEPARTMENTS = [
   'CH',
   'IEM',
 ] as const;
+
+const LEGACY_DEPARTMENT_MAP: Record<string, string> = {
+  AIML: 'CSE-AIML',
+  'CS-AIML': 'CSE-AIML',
+  'CS-CY': 'CSE-CY',
+  'CS-DS': 'CSE-DS',
+};
+
+export function normalizeDepartment(department?: string | null): string {
+  const cleaned = (department || '').trim();
+  if (!cleaned) return 'CSE';
+  return LEGACY_DEPARTMENT_MAP[cleaned.toUpperCase()] ?? cleaned;
+}
 
 export const SUGGESTED_SKILLS = [
   'React',
@@ -74,6 +87,7 @@ export const onboardingSchema = z.object({
     .array(z.string().trim().min(1).max(32))
     .min(1, 'Add at least 1 skill')
     .max(15, 'Maximum 15 skills allowed'),
+  looking_for_team: z.boolean(),
 });
 
 export type OnboardingFormValues = z.infer<typeof onboardingSchema>;

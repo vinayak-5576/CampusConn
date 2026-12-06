@@ -21,6 +21,8 @@ import {
   PanelLeftOpen,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useSession } from '../../features/auth/AuthContext';
+import { useTeamInbox } from '../../features/teammates/api';
 
 interface NavItem {
   name: string;
@@ -31,7 +33,7 @@ interface NavItem {
 
 const campusNavItems: NavItem[] = [
   { name: 'Library', path: '/library', icon: Library },
-  { name: 'Teammates', path: '/teammates', icon: Users, badge: 'Soon' },
+  { name: 'Teammates', path: '/teammates', icon: Users },
   { name: 'Doubts', path: '/doubts', icon: MessageCircleQuestion, badge: 'Soon' },
   { name: 'Marketplace', path: '/marketplace', icon: ShoppingBag, badge: 'Soon' },
   { name: 'Profile', path: '/profile', icon: User },
@@ -50,6 +52,10 @@ const prepNavItems: NavItem[] = [
 ];
 
 export const Sidebar: React.FC = () => {
+  const { user } = useSession();
+  const { data: inboxData } = useTeamInbox(user?.id);
+  const pendingTeammateCount = inboxData?.pendingIncomingCount ?? 0;
+
   const { getOverallReadiness, getAreaSummaries, isSidebarCollapsed, toggleSidebarCollapsed } =
     useAppStore();
   const overall = getOverallReadiness();
@@ -122,12 +128,18 @@ export const Sidebar: React.FC = () => {
                       {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
                     </div>
 
-                    {!isSidebarCollapsed && (
+                      {!isSidebarCollapsed && (
                       <div className="flex items-center gap-1.5">
-                        {item.badge && (
-                          <span className="rounded-full bg-cream-200 px-2 py-0.5 text-[10px] font-semibold text-navy-600 dark:bg-navy-800 dark:text-cream-300/70">
-                            {item.badge}
+                        {item.path === '/teammates' && pendingTeammateCount > 0 ? (
+                          <span className="rounded-full bg-coral-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                            {pendingTeammateCount}
                           </span>
+                        ) : (
+                          item.badge && (
+                            <span className="rounded-full bg-cream-200 px-2 py-0.5 text-[10px] font-semibold text-navy-600 dark:bg-navy-800 dark:text-cream-300/70">
+                              {item.badge}
+                            </span>
+                          )
                         )}
                         <ChevronRight
                           className={`h-3.5 w-3.5 opacity-0 transition group-hover:opacity-100 ${

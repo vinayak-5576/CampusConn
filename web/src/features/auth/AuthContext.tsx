@@ -8,13 +8,15 @@ import React, {
 } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { isSupabaseConfigured, supabase, type Profile } from '../../lib/supabase';
+import { isSupabaseConfigured, supabase, type Profile, type ProfilePrivate } from '../../lib/supabase';
+import { useAppStore } from '../../store/useAppStore';
 import { isRvceEmail } from './schemas';
 
 interface AuthContextValue {
   session: Session | null;
   user: User | null;
   profile: Profile | null;
+  privateProfile: ProfilePrivate | null;
   isLoading: boolean;
   isProfileLoading: boolean;
   profileError: Error | null;
@@ -45,6 +47,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         setAuthError(DOMAIN_ERROR_MESSAGE);
         queryClient.removeQueries({ queryKey: ['profile'] });
+        queryClient.removeQueries({ queryKey: ['profile_private'] });
         return null;
       }
       return nextSession;
@@ -93,6 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsSessionLoading(false);
         if (!validSession) {
           queryClient.removeQueries({ queryKey: ['profile'] });
+          queryClient.removeQueries({ queryKey: ['profile_private'] });
         }
       });
     });
@@ -105,6 +109,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const userId = session?.user?.id ?? null;
   const hasValidDomain = isRvceEmail(session?.user?.email);
+
+  useEffect(() => {
+    if (!isSessionLoading && (!userId || !hasValidDomain)) {
+      useAppStore.getState().clearSession();
+    }
+  }, [isSessionLoading, userId, hasValidDomain]);
 
   const profileQuery = useQuery<Profile | null, Error>({
     queryKey: ['profile', userId],
@@ -125,17 +135,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
   });
 
+  const privateProfileQuery = useQuery<ProfilePrivate | null, Error>({
+    queryKey: ['profile_private', userId],
+    enabled: Boolean(supabase && userId && hasValidDomain),
+    staleTime: 60_000,
+    queryFn: async () => {
+      if (!supabase || !userId) return null;
+      const { data, error } = await supabase
+        .from('profile_private')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (error) {
+        throw new Error(error.message);
+      }
+      return data;
+    },
+  });
+
   const signOut = useCallback(async () => {
+    await useAppStore.getState().flushAndClear();
     if (supabase) {
       await supabase.auth.signOut();
     }
     setSession(null);
     queryClient.removeQueries({ queryKey: ['profile'] });
+    queryClient.removeQueries({ queryKey: ['profile_private'] });
   }, [queryClient]);
 
   const refetchProfile = useCallback(async () => {
-    await profileQuery.refetch();
-  }, [profileQuery]);
+    await Promise.all([profileQuery.refetch(), privateProfileQuery.refetch()]);
+  }, [profileQuery, privateProfileQuery]);
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
@@ -146,9 +177,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       session,
       user: session?.user ?? null,
       profile: profileQuery.data ?? null,
+      privateProfile: privateProfileQuery.data ?? null,
       isLoading: isSessionLoading,
-      isProfileLoading: Boolean(userId && hasValidDomain && profileQuery.isLoading),
-      profileError: profileQuery.error ?? null,
+      isProfileLoading: Boolean(
+        userId && hasValidDomain && (profileQuery.isLoading || privateProfileQuery.isLoading)
+      ),
+      profileError: profileQuery.error ?? privateProfileQuery.error ?? null,
       authError,
       clearAuthError,
       setAuthError,
@@ -160,6 +194,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profileQuery.data,
       profileQuery.isLoading,
       profileQuery.error,
+      privateProfileQuery.data,
+      privateProfileQuery.isLoading,
+      privateProfileQuery.error,
       isSessionLoading,
       userId,
       hasValidDomain,
