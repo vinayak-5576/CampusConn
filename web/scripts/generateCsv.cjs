@@ -49,6 +49,6 @@ dsa.forEach((track) => {
   });
 });
 
-const outputPath = path.resolve(__dirname, '..', 'placement-prep-progress.csv');
+const outputPath = path.resolve(__dirname, '..', '..', 'assets', 'placement-prep-progress.csv');
 fs.writeFileSync(outputPath, rows.join('\r\n'), 'utf8');
 console.log('Successfully written', rows.length - 1, 'items to placement-prep-progress.csv');
