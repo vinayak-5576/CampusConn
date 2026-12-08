@@ -237,20 +237,16 @@ export function useToggleBookmark() {
 }
 
 export function useSubmitReport() {
-  return useMutation<void, Error, { resourceId: string; reason: string; userId: string }>({
-    mutationFn: async ({ resourceId, reason, userId }) => {
+  return useMutation<void, Error, { resourceId: string; reason: string; userId?: string }>({
+    mutationFn: async ({ resourceId, reason }) => {
       const supabase = getSupabaseClient();
-      const { error } = await supabase.from('reports').insert({
-        target_type: 'resource',
-        target_id: resourceId,
-        reporter_id: userId,
-        reason: reason.trim(),
+      const { error } = await supabase.rpc('report_content', {
+        p_target_type: 'resource',
+        p_target_id: resourceId,
+        p_reason: reason.trim(),
       });
 
       if (error) {
-        if (error.code === '23505') {
-          throw new Error('You have already reported this resource.');
-        }
         throw new Error(error.message);
       }
     },

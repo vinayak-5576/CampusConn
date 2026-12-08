@@ -39,6 +39,549 @@ export type Database = {
   }
   public: {
     Tables: {
+      answer_votes: {
+        Row: {
+          answer_id: string
+          created_at: string
+          user_id: string
+          value: number
+        }
+        ComputedFields: never
+        Insert: {
+          answer_id: string
+          created_at?: string
+          user_id: string
+          value?: number
+        }
+        Update: {
+          answer_id?: string
+          created_at?: string
+          user_id?: string
+          value?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "answer_votes_answer_id_fkey"
+            columns: ["answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answer_votes_answer_id_fkey"
+            columns: ["answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers_with_votes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answer_votes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answer_votes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      answers: {
+        Row: {
+          author_id: string
+          body: string
+          created_at: string
+          doubt_id: string
+          id: string
+          is_deleted: boolean
+          parent_id: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          author_id?: string
+          body: string
+          created_at?: string
+          doubt_id: string
+          id?: string
+          is_deleted?: boolean
+          parent_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          author_id?: string
+          body?: string
+          created_at?: string
+          doubt_id?: string
+          id?: string
+          is_deleted?: boolean
+          parent_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "answers_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts_feed"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "answers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "answers_with_votes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      contact_reveals: {
+        Row: {
+          created_at: string
+          id: string
+          listing_id: string
+          viewer_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          listing_id: string
+          viewer_id?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          listing_id?: string
+          viewer_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "contact_reveals_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "listings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_reveals_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "listings_browse"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_reveals_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_reveals_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      doubt_attachments: {
+        Row: {
+          answer_id: string | null
+          created_at: string
+          doubt_id: string | null
+          file_path: string
+          id: string
+          mime: string
+          size_bytes: number
+          uploader_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          answer_id?: string | null
+          created_at?: string
+          doubt_id?: string | null
+          file_path: string
+          id?: string
+          mime: string
+          size_bytes: number
+          uploader_id?: string
+        }
+        Update: {
+          answer_id?: string | null
+          created_at?: string
+          doubt_id?: string | null
+          file_path?: string
+          id?: string
+          mime?: string
+          size_bytes?: number
+          uploader_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "doubt_attachments_answer_id_fkey"
+            columns: ["answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_attachments_answer_id_fkey"
+            columns: ["answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers_with_votes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_attachments_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_attachments_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts_feed"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_attachments_uploader_id_fkey"
+            columns: ["uploader_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_attachments_uploader_id_fkey"
+            columns: ["uploader_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      doubt_votes: {
+        Row: {
+          created_at: string
+          doubt_id: string
+          user_id: string
+          value: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          doubt_id: string
+          user_id: string
+          value?: number
+        }
+        Update: {
+          created_at?: string
+          doubt_id?: string
+          user_id?: string
+          value?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "doubt_votes_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_votes_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts_feed"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_votes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubt_votes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      doubts: {
+        Row: {
+          accepted_answer_id: string | null
+          author_id: string
+          body: string
+          category: string
+          created_at: string
+          id: string
+          is_deleted: boolean
+          last_activity_at: string
+          my_approach: string | null
+          problem_url: string | null
+          subject_id: string | null
+          tags: string[]
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          accepted_answer_id?: string | null
+          author_id?: string
+          body: string
+          category: string
+          created_at?: string
+          id?: string
+          is_deleted?: boolean
+          last_activity_at?: string
+          my_approach?: string | null
+          problem_url?: string | null
+          subject_id?: string | null
+          tags?: string[]
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          accepted_answer_id?: string | null
+          author_id?: string
+          body?: string
+          category?: string
+          created_at?: string
+          id?: string
+          is_deleted?: boolean
+          last_activity_at?: string
+          my_approach?: string | null
+          problem_url?: string | null
+          subject_id?: string | null
+          tags?: string[]
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "doubts_accepted_answer_fk"
+            columns: ["accepted_answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_accepted_answer_fk"
+            columns: ["accepted_answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers_with_votes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_subject_id_fkey"
+            columns: ["subject_id"]
+            isOneToOne: false
+            referencedRelation: "subjects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      listings: {
+        Row: {
+          category: string
+          condition: string
+          contact_methods: string[]
+          cost_price: number | null
+          created_at: string
+          description: string
+          expires_at: string
+          id: string
+          images: string[]
+          kind: string
+          owner_id: string
+          pickup_location: string
+          reason: string | null
+          renewal_count: number
+          rent_price: number | null
+          selling_price: number | null
+          status: string
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          category: string
+          condition: string
+          contact_methods: string[]
+          cost_price?: number | null
+          created_at?: string
+          description: string
+          expires_at?: string
+          id?: string
+          images?: string[]
+          kind: string
+          owner_id?: string
+          pickup_location: string
+          reason?: string | null
+          renewal_count?: number
+          rent_price?: number | null
+          selling_price?: number | null
+          status?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          category?: string
+          condition?: string
+          contact_methods?: string[]
+          cost_price?: number | null
+          created_at?: string
+          description?: string
+          expires_at?: string
+          id?: string
+          images?: string[]
+          kind?: string
+          owner_id?: string
+          pickup_location?: string
+          reason?: string | null
+          renewal_count?: number
+          rent_price?: number | null
+          selling_price?: number | null
+          status?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "listings_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "listings_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      offers: {
+        Row: {
+          contact_methods: string[]
+          created_at: string
+          id: string
+          message: string | null
+          offer_type: string
+          price: number | null
+          responder_id: string
+          status: string
+          wanted_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_methods: string[]
+          created_at?: string
+          id?: string
+          message?: string | null
+          offer_type: string
+          price?: number | null
+          responder_id?: string
+          status?: string
+          wanted_id: string
+        }
+        Update: {
+          contact_methods?: string[]
+          created_at?: string
+          id?: string
+          message?: string | null
+          offer_type?: string
+          price?: number | null
+          responder_id?: string
+          status?: string
+          wanted_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "offers_responder_id_fkey"
+            columns: ["responder_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "offers_responder_id_fkey"
+            columns: ["responder_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "offers_wanted_id_fkey"
+            columns: ["wanted_id"]
+            isOneToOne: false
+            referencedRelation: "wanted_browse"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "offers_wanted_id_fkey"
+            columns: ["wanted_id"]
+            isOneToOne: false
+            referencedRelation: "wanted_posts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       prep_progress: {
         Row: {
           data: NonNullable<Json>
@@ -648,8 +1191,301 @@ export type Database = {
           },
         ]
       }
+      wanted_posts: {
+        Row: {
+          accepts: string[]
+          budget: number | null
+          category: string
+          contact_methods: string[]
+          created_at: string
+          description: string
+          expires_at: string
+          id: string
+          needed_by: string
+          owner_id: string
+          reason: string | null
+          status: string
+          title: string
+          updated_at: string
+          urgent: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          accepts: string[]
+          budget?: number | null
+          category: string
+          contact_methods: string[]
+          created_at?: string
+          description: string
+          expires_at: string
+          id?: string
+          needed_by: string
+          owner_id?: string
+          reason?: string | null
+          status?: string
+          title: string
+          updated_at?: string
+          urgent?: boolean
+        }
+        Update: {
+          accepts?: string[]
+          budget?: number | null
+          category?: string
+          contact_methods?: string[]
+          created_at?: string
+          description?: string
+          expires_at?: string
+          id?: string
+          needed_by?: string
+          owner_id?: string
+          reason?: string | null
+          status?: string
+          title?: string
+          updated_at?: string
+          urgent?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wanted_posts_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "wanted_posts_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
+      answers_with_votes: {
+        Row: {
+          author_avatar_url: string | null
+          author_department: string | null
+          author_id: string | null
+          author_name: string | null
+          author_year: number | null
+          body: string | null
+          created_at: string | null
+          doubt_id: string | null
+          id: string | null
+          is_accepted: boolean | null
+          is_deleted: boolean | null
+          my_vote: boolean | null
+          parent_id: string | null
+          updated_at: string | null
+          vote_count: number | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "answers_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_doubt_id_fkey"
+            columns: ["doubt_id"]
+            isOneToOne: false
+            referencedRelation: "doubts_feed"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "answers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answers_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "answers_with_votes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      doubts_feed: {
+        Row: {
+          accepted_answer_id: string | null
+          answer_count: number | null
+          attachment_count: number | null
+          author_avatar_url: string | null
+          author_department: string | null
+          author_id: string | null
+          author_name: string | null
+          author_year: number | null
+          body: string | null
+          category: string | null
+          created_at: string | null
+          first_image_path: string | null
+          has_accepted: boolean | null
+          has_my_answer: boolean | null
+          id: string | null
+          is_deleted: boolean | null
+          last_activity_at: string | null
+          my_approach: string | null
+          my_vote: boolean | null
+          problem_url: string | null
+          subject_cycle: string | null
+          subject_id: string | null
+          subject_name: string | null
+          subject_year: number | null
+          tags: string[] | null
+          tags_text: string | null
+          title: string | null
+          updated_at: string | null
+          vote_count: number | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "doubts_accepted_answer_fk"
+            columns: ["accepted_answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_accepted_answer_fk"
+            columns: ["accepted_answer_id"]
+            isOneToOne: false
+            referencedRelation: "answers_with_votes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doubts_subject_id_fkey"
+            columns: ["subject_id"]
+            isOneToOne: false
+            referencedRelation: "subjects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      listing_reveals_view: {
+        Row: {
+          created_at: string | null
+          id: string | null
+          listing_id: string | null
+          viewer_department: string | null
+          viewer_id: string | null
+          viewer_name: string | null
+          viewer_year: number | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "contact_reveals_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "listings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_reveals_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "listings_browse"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_reveals_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_reveals_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      listings_browse: {
+        Row: {
+          category: string | null
+          condition: string | null
+          contact_methods: string[] | null
+          cost_price: number | null
+          created_at: string | null
+          description: string | null
+          expires_at: string | null
+          has_revealed: boolean | null
+          id: string | null
+          images: string[] | null
+          kind: string | null
+          owner_avatar_url: string | null
+          owner_department: string | null
+          owner_id: string | null
+          owner_name: string | null
+          owner_year: number | null
+          pickup_location: string | null
+          reason: string | null
+          renewal_count: number | null
+          rent_price: number | null
+          reveal_count: number | null
+          selling_price: number | null
+          status: string | null
+          title: string | null
+          updated_at: string | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "listings_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "listings_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       resources_with_stats: {
         Row: {
           created_at: string | null
@@ -778,9 +1614,121 @@ export type Database = {
           },
         ]
       }
+      wanted_browse: {
+        Row: {
+          accepts: string[] | null
+          budget: number | null
+          category: string | null
+          contact_methods: string[] | null
+          created_at: string | null
+          description: string | null
+          expires_at: string | null
+          has_my_offer: boolean | null
+          id: string | null
+          needed_by: string | null
+          offer_count: number | null
+          owner_avatar_url: string | null
+          owner_department: string | null
+          owner_id: string | null
+          owner_name: string | null
+          owner_year: number | null
+          reason: string | null
+          status: string | null
+          title: string | null
+          updated_at: string | null
+          urgent: boolean | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "wanted_posts_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "wanted_posts_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "students_directory"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Functions: {
+      _assert_complete_market_profile: {
+        Args: { p_user_id: string }
+        Returns: undefined
+      }
+      _insert_validated_doubt_attachments: {
+        Args: {
+          p_answer_id: string
+          p_attachments: Json
+          p_doubt_id: string
+          p_user_id: string
+        }
+        Returns: undefined
+      }
+      accept_answer: {
+        Args: { p_answer_id?: string; p_doubt_id: string }
+        Returns: undefined
+      }
       cancel_request: { Args: { p_request_id: string }; Returns: undefined }
+      clear_expired_listing_images: {
+        Args: { p_listing_id: string }
+        Returns: string[]
+      }
+      create_answer: {
+        Args: {
+          p_attachments?: Json
+          p_body?: string
+          p_doubt_id: string
+          p_parent_id?: string
+        }
+        Returns: string
+      }
+      create_doubt: {
+        Args: {
+          p_attachments?: Json
+          p_body: string
+          p_category: string
+          p_my_approach?: string
+          p_problem_url?: string
+          p_subject_id?: string
+          p_tags?: string[]
+          p_title: string
+        }
+        Returns: string
+      }
+      create_listing: {
+        Args: {
+          p_category: string
+          p_condition?: string
+          p_contact_methods?: string[]
+          p_cost_price?: number
+          p_description: string
+          p_images?: string[]
+          p_kind: string
+          p_pickup_location?: string
+          p_reason?: string
+          p_rent_price?: number
+          p_selling_price?: number
+          p_title: string
+        }
+        Returns: string
+      }
+      create_offer: {
+        Args: {
+          p_contact_methods?: string[]
+          p_message?: string
+          p_offer_type: string
+          p_price?: number
+          p_wanted_id: string
+        }
+        Returns: string
+      }
       create_resource_with_items: {
         Args: {
           p_description: string
@@ -802,15 +1750,135 @@ export type Database = {
         }
         Returns: string
       }
+      create_wanted: {
+        Args: {
+          p_accepts?: string[]
+          p_budget?: number
+          p_category?: string
+          p_contact_methods?: string[]
+          p_description: string
+          p_needed_by?: string
+          p_reason?: string
+          p_title: string
+          p_urgent?: boolean
+        }
+        Returns: string
+      }
+      expire_stale_market_posts: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      find_similar_doubts: {
+        Args: {
+          p_category?: string
+          p_exclude_id?: string
+          p_limit?: number
+          p_tags?: string[]
+          p_title: string
+        }
+        Returns: {
+          answer_count: number
+          category: string
+          created_at: string
+          has_accepted: boolean
+          id: string
+          similarity_score: number
+          title: string
+          vote_count: number
+        }[]
+      }
+      find_similar_listings: {
+        Args: { p_category?: string; p_limit?: number; p_title: string }
+        Returns: {
+          category: string
+          condition: string
+          id: string
+          kind: string
+          rent_price: number
+          selling_price: number
+          similarity_score: number
+          title: string
+        }[]
+      }
+      get_for_you_feed: {
+        Args: {
+          p_category?: string
+          p_limit?: number
+          p_offset?: number
+          p_search?: string
+          p_subject_id?: string
+          p_tag?: string
+        }
+        Returns: {
+          accepted_answer_id: string
+          answer_count: number
+          attachment_count: number
+          author_avatar_url: string
+          author_department: string
+          author_id: string
+          author_name: string
+          author_year: number
+          body: string
+          category: string
+          created_at: string
+          first_image_path: string
+          has_accepted: boolean
+          has_my_answer: boolean
+          id: string
+          is_deleted: boolean
+          last_activity_at: string
+          match_reason: string
+          my_approach: string
+          my_vote: boolean
+          problem_url: string
+          relevance_score: number
+          subject_cycle: string
+          subject_id: string
+          subject_name: string
+          subject_year: number
+          tags: string[]
+          tags_text: string
+          title: string
+          updated_at: string
+          vote_count: number
+        }[]
+      }
+      get_offers_for_wanted: {
+        Args: { p_wanted_id: string }
+        Returns: {
+          available_methods: string[]
+          contact_methods: string[]
+          contact_notice: string
+          created_at: string
+          id: string
+          message: string
+          offer_type: string
+          price: number
+          responder_avatar_url: string
+          responder_department: string
+          responder_email: string
+          responder_id: string
+          responder_name: string
+          responder_phone: string
+          responder_year: number
+          wanted_id: string
+        }[]
+      }
       leave_team: { Args: { p_team_id: string }; Returns: undefined }
       remove_member: {
         Args: { p_member_id: string; p_team_id: string }
         Returns: undefined
       }
+      renew_listing: { Args: { p_listing_id: string }; Returns: string }
+      report_content: {
+        Args: { p_reason: string; p_target_id: string; p_target_type: string }
+        Returns: string
+      }
       respond_to_request: {
         Args: { p_action: string; p_request_id: string }
         Returns: undefined
       }
+      reveal_listing_contact: { Args: { p_listing_id: string }; Returns: Json }
       send_team_invite: {
         Args: { p_message?: string; p_student_id: string; p_team_id: string }
         Returns: string
@@ -819,9 +1887,19 @@ export type Database = {
         Args: { p_message?: string; p_team_id: string }
         Returns: string
       }
+      soft_delete_answer: { Args: { p_answer_id: string }; Returns: string[] }
+      soft_delete_doubt: { Args: { p_doubt_id: string }; Returns: string[] }
+      toggle_vote: {
+        Args: { p_target_id: string; p_target_type: string }
+        Returns: Json
+      }
       transfer_ownership: {
         Args: { p_new_owner_id: string; p_team_id: string }
         Returns: undefined
+      }
+      update_listing_status: {
+        Args: { p_listing_id: string; p_status: string }
+        Returns: string[]
       }
       update_resource_with_items: {
         Args: {
@@ -835,6 +1913,11 @@ export type Database = {
         }
         Returns: string
       }
+      update_wanted_status: {
+        Args: { p_status: string; p_wanted_id: string }
+        Returns: undefined
+      }
+      withdraw_offer: { Args: { p_offer_id: string }; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

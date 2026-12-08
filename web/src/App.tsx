@@ -10,8 +10,11 @@ import { UploadResourcePage } from './features/library/UploadResourcePage';
 import { ResourceDetailPage } from './features/library/ResourceDetailPage';
 import { TeammatesPage } from './features/teammates/TeammatesPage';
 import { TeamDetailPage } from './features/teammates/TeamDetailPage';
-import { DoubtsComingSoon } from './features/doubts/DoubtsComingSoon';
-import { MarketplaceComingSoon } from './features/marketplace/MarketplaceComingSoon';
+import { DoubtsPage } from './features/doubts/DoubtsPage';
+import { DoubtDetailPage } from './features/doubts/DoubtDetailPage';
+import { MarketplacePage } from './features/marketplace/MarketplacePage';
+import { ListingDetailPage } from './features/marketplace/ListingDetailPage';
+import { WantedDetailPage } from './features/marketplace/WantedDetailPage';
 import { ProfilePage } from './features/profile/ProfilePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DsaPage } from './pages/DsaPage';
@@ -90,8 +93,11 @@ export const App: React.FC = () => {
 
             <Route path="teammates" element={<TeammatesPage />} />
             <Route path="teammates/:teamId" element={<TeamDetailPage />} />
-            <Route path="doubts" element={<DoubtsComingSoon />} />
-            <Route path="marketplace" element={<MarketplaceComingSoon />} />
+            <Route path="doubts" element={<DoubtsPage />} />
+            <Route path="doubts/:doubtId" element={<DoubtDetailPage />} />
+            <Route path="marketplace" element={<MarketplacePage />} />
+            <Route path="marketplace/listings/:listingId" element={<ListingDetailPage />} />
+            <Route path="marketplace/wanted/:wantedId" element={<WantedDetailPage />} />
             <Route path="profile" element={<ProfilePage />} />
 
             <Route path="*" element={<Navigate to="/library" replace />} />

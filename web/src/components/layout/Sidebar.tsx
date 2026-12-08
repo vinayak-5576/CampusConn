@@ -34,8 +34,8 @@ interface NavItem {
 const campusNavItems: NavItem[] = [
   { name: 'Library', path: '/library', icon: Library },
   { name: 'Teammates', path: '/teammates', icon: Users },
-  { name: 'Doubts', path: '/doubts', icon: MessageCircleQuestion, badge: 'Soon' },
-  { name: 'Marketplace', path: '/marketplace', icon: ShoppingBag, badge: 'Soon' },
+  { name: 'Doubts', path: '/doubts', icon: MessageCircleQuestion },
+  { name: 'Marketplace', path: '/marketplace', icon: ShoppingBag },
   { name: 'Profile', path: '/profile', icon: User },
 ];
 

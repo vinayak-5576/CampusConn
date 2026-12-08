@@ -100,7 +100,7 @@ Curriculum folder tree (seeded with fixed UUIDs for Year 1 Physics Cycle, Year 1
   - RLS: `SELECT` when parent resource is visible/owned; `INSERT`/`UPDATE`/`DELETE` only when parent resource `uploader_id = auth.uid()`.
 - `public.resource_votes`: `(resource_id, user_id)` PK. RLS: `SELECT` for `authenticated` (`USING (true)`), `INSERT`/`DELETE` for `user_id = auth.uid()`.
 - `public.resource_bookmarks`: `(resource_id, user_id)` PK. RLS: `SELECT`/`INSERT`/`DELETE` only `user_id = auth.uid()`.
-- `public.reports`: `id`, `target_type`, `target_id`, `reporter_id DEFAULT auth.uid()`, `reason`, `status DEFAULT 'open'`, `created_at`, unique `(target_type, target_id, reporter_id)`. RLS: `INSERT` only (`reporter_id = auth.uid()`), no client `SELECT` until Phase 5 admin moderation.
+- `public.reports`: `id`, `target_type`, `target_id`, `reporter_id DEFAULT auth.uid()`, `reason`, `status DEFAULT 'open'`, `created_at`, unique `(target_type, target_id, reporter_id)`. In `0010_doubts.sql`, direct client `INSERT` grants/policies were removed and all content reports (`resource`, `doubt`, `answer`) go through the `report_content` `SECURITY DEFINER` RPC (max 20 reports/user/day; zero client `SELECT` until Phase 5 admin moderation).
 - View `public.resources_with_stats` (`WITH (security_invoker = true)`): joins `resources`, `profiles`, `subjects`, exposing `vote_count`, `item_count`, `has_voted`, `has_bookmarked`.
 - Atomic RPCs (`SECURITY INVOKER`):
   - `public.create_resource_with_items(p_title, p_description, p_subject_id, p_type, p_tags, p_items)`
@@ -159,7 +159,58 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
 
 ---
 
-## 4. Routing Map (Phase 2)
+### Phase 3: Doubt-Solving Forum (`0010_doubts.sql`)
+
+- **`public.doubts`**: `id`, `author_id -> profiles(id) DEFAULT auth.uid()`, `title` (5–200 chars), `body` (1–5000 chars), `category` (`'academic' | 'research' | 'project' | 'placement'`), `subject_id -> subjects(id) NULL`, `tags text[]` (<= 5 tags, 1–30 chars each, trimmed/lowercased via `trg_doubts_validate_tags`), `problem_url text NULL` (`<= 500`, `^https?://`; required when `category = 'placement'` via `doubts_placement_url_check`), `my_approach text NULL` (`<= 3000`), `accepted_answer_id -> answers(id) ON DELETE SET NULL`, `is_deleted boolean DEFAULT false`, `created_at`, `updated_at`, `last_activity_at`.
+  - Indexes: active activity/created/author/category/subject/GIN tags + `doubts_title_trgm_idx` (`pg_trgm` installed in `extensions`, GIN using `extensions.gin_trgm_ops`).
+  - Grants & RLS: `SELECT` all `authenticated`; **column-level `UPDATE (title, body, category, subject_id, tags, problem_url, my_approach)`** for `author_id = auth.uid() AND is_deleted = false`; no client `INSERT` or `DELETE` (RPC-only).
+  - Trigger `guard_doubt_protected_columns` rejects changes to `id`, `author_id`, `accepted_answer_id`, `is_deleted`, `created_at`, or `last_activity_at` whenever `current_user IN ('authenticated', 'anon')`.
+- **`public.answers`**: `id`, `doubt_id -> doubts(id) ON DELETE CASCADE`, `author_id -> profiles(id) DEFAULT auth.uid()`, `parent_id -> answers(id) ON DELETE CASCADE NULL`, `body` (1–5000 chars), `is_deleted boolean DEFAULT false`, `created_at`, `updated_at`.
+  - Grants & RLS: `SELECT` all `authenticated`; **column-level `UPDATE (body)`** for `author_id = auth.uid() AND is_deleted = false`; no client `INSERT` or `DELETE`.
+  - Triggers: `guard_answer_protected_columns` protects server-managed columns when `current_user IN ('authenticated', 'anon')`; `validate_answer_hierarchy` enforces same-`doubt_id` and max depth 2; `bump_doubt_last_activity` (`SECURITY DEFINER`) updates `doubts.last_activity_at`.
+- **`public.doubt_votes` & `public.answer_votes`**: `+1` upvote-only (`value = 1`), PK `(user_id, doubt_id)` / `(user_id, answer_id)`, indexes on `(doubt_id)` / `(answer_id)`. `GRANT SELECT` only (RPC-only via `toggle_vote`, no self-voting).
+- **`public.doubt_attachments`**: `id`, `doubt_id NULL`, `answer_id NULL` (`num_nonnulls(doubt_id, answer_id) = 1`), `uploader_id`, `file_path`, `mime` (`image/png | image/jpeg | image/webp | application/pdf`), `size_bytes` (`1..5242880`), indexes on `(doubt_id)` and `(answer_id)`, trigger limit `<= 3` per post. `GRANT SELECT` only (RPC-only).
+- **Views (`with (security_invoker = true)`)**: `public.doubts_feed` (exposes public author `full_name`/`department`/`year`/`avatar_url`, `tags_text`, `problem_url`, `my_approach`, `first_image_path`, `answer_count`, `vote_count`, `attachment_count`, `has_accepted`, `my_vote`, `has_my_answer`) and `public.answers_with_votes` (`vote_count`, `my_vote`, `is_accepted`). Zero `email`/`phone`/`usn` exposed.
+- **Storage Bucket `doubt-attachments`**: private bucket (`public = false`, `file_size_limit = 5242880`, allowed MIMEs PNG/JPEG/WebP/PDF), path `{user_id}/{uuid}.ext`, `SELECT` for `authenticated` (signed URLs), `INSERT`/`DELETE` in own `{user_id}/` folder; client verifies magic bytes before upload.
+- **RPCs (`SECURITY DEFINER`, `SET search_path = public`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)**:
+  - `create_doubt` (rate limit: **10 doubts / 24h** counting deleted rows; enforces `problem_url` for `'placement'`; atomic attachments), `create_answer` (rate limit: **40 answers / 24h** counting deleted rows; rejects deleted doubt/parent; depth <= 2), `toggle_vote` (`+1` toggle, no self-vote), `accept_answer` (doubt author only; nullable to unaccept), `soft_delete_doubt` & `soft_delete_answer` (author-only, overwrite `title`/`body` in-place with `'[deleted]'`, clear `problem_url`/`my_approach`, delete `doubt_attachments` rows and return paths for best-effort client storage cleanup), `report_content` (rate limit: **20 reports / 24h**, supports `'resource' | 'doubt' | 'answer'`).
+- **Query RPCs (`SECURITY INVOKER`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)**:
+  - `get_for_you_feed(p_limit, p_offset, p_category, p_subject_id, p_tag, p_search)`: reads ONLY caller's `profiles` (`skills`, `department`, `year`), excludes caller's own doubts and deleted doubts, escapes `%`/`_`/`\` before `ILIKE`, orders by `relevance_score desc, id`. Scoring weight constants:
+    - `SKILL_OVERLAP_WEIGHT = 30.0` (case-insensitive normalized `profiles.skills` vs `doubts.tags`, capped at 3 matches = `90.0`)
+    - `SUBJECT_RELEVANCE_WEIGHT = 25.0` (academic doubt matching caller's `year` & `branches` in `subjects`)
+    - `PLACEMENT_BOOST = 8.0` (placement doubts when no filters are active)
+    - `UNANSWERED_BOOST = 12.0` (`answer_count = 0`)
+    - `VOTE_WEIGHT = 3.0`, `VOTE_CAP = 30.0`
+    - `RECENCY_MAX_BOOST = 20.0`, `RECENCY_HALFLIFE_HOURS = 72.0` (`20.0 / (1.0 + hours_since_activity / 72.0)`)
+  - `find_similar_doubts(p_title, p_category, p_tags, p_exclude_id, p_limit)` (`SET search_path = public, extensions`): requires `char_length(trim(p_title)) >= 8`, strictly filters `is_deleted = false`, requires `extensions.similarity(lower(title), lower(trim(p_title))) >= 0.18` plus `+0.12` per overlapping tag (max 3) and `+0.05` matching category.
+- **Realtime & Safe Rendering**: `public.answers`, `public.doubt_votes`, and `public.answer_votes` added to `supabase_realtime` publication with RLS; detail view subscribes strictly to `answers` filtered by `doubt_id=eq.${doubtId}` with unmount cleanup and focus refetch fallback. Doubt/answer markdown uses `react-markdown` (`10.1.0`, no `rehype-raw`, no HTML, `img` disallowed, `http(s)` links only with `rel="noopener noreferrer"`, custom copyable code blocks, zero `dangerouslySetInnerHTML`). PrepTracker DSA items launch `/doubts?ask=1&category=placement&...` validated as untrusted query params via Zod (prefill only, never auto-submitting).
+
+---
+
+### Phase 4: Peer-to-Peer Campus Marketplace (`0020_marketplace.sql`)
+
+*(Classifieds board + Wanted board; no payments or booking calendar; prices are informational only.)*
+
+- **`public.listings`**: `id`, `owner_id -> profiles(id) DEFAULT auth.uid()`, `title` (3–120), `description` (1–2000), `category` (`books | electronics | lab-equipment | stationery | sports | clothing | other`), `kind` (`sell | rent | free`), `selling_price` (`0..1000000`, `NULL` when `free`, required when `sell`), `cost_price` (`0..1000000` opt.), `rent_price` (`0..1000000` opt., `NULL` when `free`), `reason` (`<= 300`), `condition` (`new | good | fair | worn`), `pickup_location` (`2..150`), `images text[]` (`0..3`), `contact_methods text[]` (`>= 1` subset of `['phone', 'email']`), `status` (`active | sold | closed | expired`), `renewal_count` (`0..2`), `created_at`, `updated_at`, `expires_at` (`now() + 30 days`).
+  - Triggers: `enforce_listing_images` enforces `<= 3` images and `{owner_id}/...` PNG/JPEG/WebP paths on `INSERT` and `UPDATE OF images`; `guard_listing_protected_columns` rejects changes to `id`, `owner_id`, `status`, `created_at`, `expires_at`, `renewal_count` when `current_user IN ('authenticated', 'anon')`.
+  - Grants & RLS: `SELECT` all `authenticated`; **column-level `UPDATE (title, description, category, kind, selling_price, cost_price, rent_price, reason, condition, pickup_location, images, contact_methods)`** for `owner_id = auth.uid() AND status = 'active' AND expires_at >= now()`; zero client `INSERT`/`DELETE`.
+- **`public.wanted_posts`**: `id`, `owner_id`, `title` (3–120), `description` (1–1000), `reason` (`<= 300`), `category`, `needed_by date`, `urgent boolean`, `accepts text[]` (`>= 1` subset of `['free', 'rent', 'buy']`), `budget` (`0..1000000` opt.), `contact_methods text[]` (`>= 1` subset of `['phone', 'email']`), `status` (`open | fulfilled | closed | expired`), `expires_at` (`least(needed_by + 3 days, now() + 30 days)`).
+  - Grants & RLS: `SELECT` all `authenticated`; **column-level `UPDATE`** on editable fields while `open` and unexpired; zero client `INSERT`/`DELETE`; `guard_wanted_protected_columns` protects `id`, `owner_id`, `status`, `created_at`, `expires_at`.
+- **`public.offers`**: `id`, `wanted_id -> wanted_posts(id)`, `responder_id`, `offer_type` (`free | rent | sell`), `price` (`0..1000000`, `NULL` when `free`), `message` (`<= 500`), `contact_methods text[]`, `status` (`active | withdrawn`), `created_at`; unique partial index `(wanted_id, responder_id) WHERE status = 'active'`.
+  - Grants & RLS: `GRANT SELECT` only to `authenticated` (readable only by `responder_id = auth.uid()` or parent `wanted_posts.owner_id = auth.uid()`). Zero client writes.
+- **`public.contact_reveals`**: `id`, `viewer_id`, `listing_id`, `created_at`, unique `(viewer_id, listing_id)`.
+  - Grants & RLS: `GRANT SELECT` only to `authenticated` (readable only by `viewer_id = auth.uid()` or `listings.owner_id = auth.uid()`).
+- **`public.reports` extension**: `target_type` updated to include `'listing'`, `'wanted'`, and `'offer'`; `report_content` extended accordingly.
+- **Views (`with (security_invoker = true)`)**: `public.listings_browse`, `public.wanted_browse`, `public.listing_reveals_view` — treat `status` dynamically as `'expired'` when `expires_at < now()`, expose public `profiles` fields only (`full_name`, `department`, `year`, `avatar_url`), zero `email`/`phone`.
+- **Storage Bucket `market-images`**: private bucket (`public = false`, `5 MB`, PNG/JPEG/WebP), `{user_id}/` folder write/delete RLS, signed URL reads, client magic-byte checks; client deletes sold/closed/expired images best-effort (`update_listing_status` & `clear_expired_listing_images`).
+- **RPCs (`SECURITY DEFINER`, `SET search_path = public`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)**:
+  - `_assert_complete_market_profile` checks `full_name`, `usn`, `department`, `year`, and `profile_private.phone` inside `create_listing`, `create_wanted`, and `create_offer`.
+  - Rate limits (counting all rows incl. closed/expired/withdrawn): `create_listing` (**10 new/24h** & **10 active**), `create_wanted` (**5/24h**), `create_offer` (**20/24h**), `reveal_listing_contact` (**30 distinct reveals/24h**).
+  - `update_listing_status` (`sold`/`closed`, clears images & returns paths), `renew_listing` (owner, active only, +30d, max 2 renewals), `clear_expired_listing_images`, `update_wanted_status` (`fulfilled`/`closed`), `withdraw_offer`, `reveal_listing_contact` (reads only owner's chosen non-empty methods from `profile_private`), `get_offers_for_wanted` (owner only; reads only responder's chosen non-empty methods), `expire_stale_market_posts()` (zero-arg lazy expiry), and `find_similar_listings` (`SECURITY INVOKER`, `pg_trgm`).
+
+---
+
+## 4. Routing Map (Phase 4)
 
 | Route | Guard | Page / Behavior |
 |---|---|---|
@@ -182,8 +233,11 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
 | `/library/placement-prep/settings` | Authenticated + Onboarded | PrepTracker Backup / Export / Appearance Settings |
 | `/teammates` | Authenticated + Onboarded | Project Teammate Finder (`Teams` / `Students` / `Inbox` / `My Teams`, 20/page pagination) |
 | `/teammates/:teamId` | Authenticated + Onboarded | Team Detail (roster, join request, owner edit/remove/transfer/delete, leave) |
-| `/doubts` | Authenticated + Onboarded | Coming Soon placeholder (Phase 3) |
-| `/marketplace` | Authenticated + Onboarded | Coming Soon placeholder (Phase 4) |
+| `/doubts` | Authenticated + Onboarded | Doubt-Solving Forum card feed (`For You` default / `All` / `My Doubts` / `My Answers` / `Unanswered`, infinite scroll 20/page, filters, Ask Doubt modal with similar doubts + PrepTracker prefill) |
+| `/doubts/:doubtId` | Authenticated + Onboarded | Doubt Detail (pinned accepted answer, 2-level threaded replies, Realtime updates, votes, accept/unaccept, signed-URL attachments, edit/soft-delete, report) |
+| `/marketplace` | Authenticated + Onboarded | Campus Marketplace (`Buy/Sell Board` / `Wanted` / `My Posts` / `My Offers`, 20/page infinite scroll, filters, post modals, lazy expiry, Show Contact reveal) |
+| `/marketplace/listings/:listingId` | Authenticated + Onboarded | Listing Detail (gallery, specs/prices, Show Contact confirmation + reveal, owner Edit/Renew/Sold/Close + reveal log, Report, Safety Notice) |
+| `/marketplace/wanted/:wantedId` | Authenticated + Onboarded | Wanted Detail ("I have this" offer form, owner incoming offers with chosen contact via `get_offers_for_wanted`, Fulfilled/Closed, Report, Safety Notice) |
 | `/profile` | Authenticated + Onboarded | View & edit student profile, private phone, `looking_for_team`, portfolio projects + sign out |
 
 ---
@@ -191,6 +245,6 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
 ## 5. Pending Migrations / Next Phases
 
 - `0008`–`0009`: reserved for any Phase 0–2 patches
-- **Phase 3 (Doubt-Solving Forum)**: `0010`–`0019` (start at `0010_doubts.sql`)
-- **Phase 4 (P2P Marketplace)**: `0020`–`0029` (start at `0020_marketplace.sql`)
+- `0011`–`0019`: reserved for Phase 3 Doubt Forum patches (`0010_doubts.sql` pushed)
+- `0021`–`0029`: reserved for Phase 4 Marketplace patches (`0020_marketplace.sql` written, pending push to target DB)
 - **Phase 5 (Polish & Moderation)**: `0030+` (notifications, admin moderation for `reports`, seed data, security audit)

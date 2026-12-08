@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
   Circle,
   Clock,
   ExternalLink,
+  MessageCircleQuestion,
   Youtube,
   FileText,
   StickyNote,
@@ -254,18 +256,32 @@ export const DsaItemRow: React.FC<DsaItemRowProps> = ({ item }) => {
           <div className="flex items-center gap-1.5 flex-wrap min-w-0">
             {/* Practice link button (LeetCode / GFG / Code360) */}
             {item.links.practice ? (
-              <a
-                href={item.links.practice}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => handleResourceClick('practice', item.links.practice, platform.name)}
-                className={`inline-flex items-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1 text-xs font-semibold shadow-xs transition ${platform.color}`}
-                title={item.links.practiceTitle || `Solve on ${platform.name} (marks as In Progress)`}
-              >
-                <Code2 className="h-3.5 w-3.5 shrink-0" />
-                <span>{platform.name}</span>
-                <ExternalLink className="hidden sm:inline h-3 w-3 opacity-60 shrink-0" />
-              </a>
+              <>
+                <a
+                  href={item.links.practice}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => handleResourceClick('practice', item.links.practice, platform.name)}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1 text-xs font-semibold shadow-xs transition ${platform.color}`}
+                  title={item.links.practiceTitle || `Solve on ${platform.name} (marks as In Progress)`}
+                >
+                  <Code2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{platform.name}</span>
+                  <ExternalLink className="hidden sm:inline h-3 w-3 opacity-60 shrink-0" />
+                </a>
+                {/^https?:\/\//i.test(item.links.practice) && (
+                  <Link
+                    to={`/doubts?ask=1&category=placement&title=${encodeURIComponent(
+                      item.title
+                    )}&problemUrl=${encodeURIComponent(item.links.practice)}`}
+                    className="inline-flex items-center gap-1 rounded-xl border border-coral-300 bg-coral-50 px-2 sm:px-2.5 py-1 text-xs font-semibold text-coral-700 hover:bg-coral-100 dark:border-coral-800 dark:bg-coral-950/40 dark:text-coral-300 dark:hover:bg-coral-900/50 shadow-xs transition"
+                    title="Ask about this problem in the Doubt Forum"
+                  >
+                    <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden md:inline">Ask about this problem</span>
+                  </Link>
+                )}
+              </>
             ) : item.links.isTheory ? (
               <span
                 className="inline-flex items-center gap-1 rounded-xl border border-cream-300/80 bg-cream-100 px-2 py-1 text-[11px] font-medium text-navy-600 dark:border-navy-700 dark:bg-navy-850 dark:text-cream-300"

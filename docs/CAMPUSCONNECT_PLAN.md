@@ -349,7 +349,7 @@ attachments:  id, doubt_id, answer_id, file_path, mime, size_bytes
 
 ## 10. Phase 4: P2P Marketplace
 
-> *Migration range & privacy updated per [AGENTS.md](../AGENTS.md) and [SPEC.md](./SPEC.md): Phase 4 uses `0020`–`0029` (instead of `0006_marketplace.sql`) and reads/reveals `phone` from `profile_private` post-approval.*
+> **SUPERSEDED by [SPEC.md](./SPEC.md#phase-4-peer-to-peer-campus-marketplace-0020_marketplacesql)**: Replaced by a classifieds board + wanted board (`listings`, `wanted_posts`, `offers`, `contact_reveals` in `0020_marketplace.sql`) with no booking system, no payment handling, lazy expiry, renewals, and RPC-only contact reveals from `profile_private`.
 
 ### 10.1 Schema (`0006_marketplace.sql`)
 
