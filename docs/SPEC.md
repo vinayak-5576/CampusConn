@@ -246,5 +246,5 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
 
 - `0008`–`0009`: reserved for any Phase 0–2 patches
 - `0011`–`0019`: reserved for Phase 3 Doubt Forum patches (`0010_doubts.sql` pushed)
-- `0021`–`0029`: reserved for Phase 4 Marketplace patches (`0020_marketplace.sql` written, pending push to target DB)
+- `0021`–`0029`: reserved for Phase 4 Marketplace patches (`0020_marketplace.sql` pushed)
 - **Phase 5 (Polish & Moderation)**: `0030+` (notifications, admin moderation for `reports`, seed data, security audit)

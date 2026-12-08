@@ -27,14 +27,14 @@
 | **1b** | PrepTracker Supabase Persistence: `prep_progress` table, debounced sync, conflict backup, guest migration, Firebase removal | **Built, untested** | `npm run build` passed; two-account sync, offline conflict restore & guest migration not manually tested yet |
 | **2** | Step 0 Privacy (`profile_private`) + Project Teammate Finder (`projects`, `teams`, `team_members`, `team_requests`, 8 RPCs, UI) | **Built, untested** | `npm run build` passed; two-user & console security tests not manually run yet |
 | **3** | Doubt-Solving Forum (`0010_doubts.sql`, `doubts`, `answers`, votes, `doubt-attachments`, Realtime, unified `report_content`, placement, For You, pg_trgm) | **Built, untested** | `0010_doubts.sql` pushed & `database.ts` regenerated; two-user & console QA pending |
-| **4** | Peer-to-Peer Marketplace (`0020_marketplace.sql`: classifieds `listings`, `wanted_posts`, `offers`, `contact_reveals`, `market-images`, renewals, lazy expiry) | **Built, migration push pending** | Frontend & `0020_marketplace.sql` written; waiting to link dev Supabase project & push `0020_marketplace.sql` + regen `database.ts` |
+| **4** | Peer-to-Peer Marketplace (`0020_marketplace.sql`: classifieds `listings`, `wanted_posts`, `offers`, `contact_reveals`, `market-images`, renewals, lazy expiry) | **Built, untested** | `0020_marketplace.sql` pushed to `gbtrynputqvrqohnykkl` & `database.ts` regenerated; two-user & console QA pending |
 | **5** | Polish, Notifications, Admin Moderation & Audits (`0030+`) | **Not started** | — |
 
 ---
 
 ## 3. Database Migrations (`supabase/migrations/`)
 
-- **Applied in production (`0001`–`0007`, `0010`)**:
+- **Applied in production (`0001`–`0007`, `0010`, `0020`)**:
   1. `0001_profiles.sql` — Creates `public.profiles`, `handle_new_user()` trigger, and initial owner-update / authenticated-read RLS policies.
   2. `0002_domain_lock.sql` — Adds `enforce_rvce_email()` `BEFORE INSERT` trigger on `auth.users` rejecting non-`@rvce.edu.in` emails.
   3. `0003_profiles_grants.sql` — Adds explicit `GRANT USAGE` on `public` and `GRANT SELECT, UPDATE` on `public.profiles` for `authenticated`.
@@ -43,7 +43,6 @@
   6. `0006_prep_progress.sql` — Creates `public.prep_progress` with `updated_at` trigger, owner-only RLS, and explicit grants.
   7. `0007_teammates.sql` — Splits `email` & `phone` into `public.profile_private`, adds `profiles.looking_for_team`, updates `handle_new_user()`, creates `projects`, `teams`, `team_members`, `team_requests`, directory views, and 8 `SECURITY DEFINER` RPCs.
   8. `0010_doubts.sql` — Creates Phase 3 doubt forum (`doubts` incl. `placement`, `answers`, `doubt_votes`, `answer_votes`, `doubt_attachments`), column-level `UPDATE` grants, protected-column triggers, `doubts_feed` & `answers_with_votes` views, `doubt-attachments` bucket, `SECURITY DEFINER` RPCs (incl. unified `report_content`), `get_for_you_feed`, `pg_trgm` + `find_similar_doubts`, and Realtime publication.
-- **Pending push (`0020`)**:
   9. `0020_marketplace.sql` — Creates Phase 4 classifieds & wanted board (`listings`, `wanted_posts`, `offers`, `contact_reveals`), column-level `UPDATE` grants, image-path & protected-column triggers, `listings_browse` / `wanted_browse` / `listing_reveals_view`, `market-images` bucket, Marketplace RPCs (profile completeness, rate limits, renewals, lazy expiry, `profile_private` reveal), and extended `report_content`.
 - **Next Free Migration Number**:
   - `0008` (if patching Phases 0–2), `0011` (if patching Phase 3), `0021` (if patching Phase 4), or **`0030`** for Phase 5.
