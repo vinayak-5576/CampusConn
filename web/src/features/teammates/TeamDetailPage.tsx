@@ -5,8 +5,10 @@ import {
   ArrowLeftRight,
   Check,
   ChevronLeft,
+  Copy,
   Crown,
   LogOut,
+  Mail,
   Pencil,
   RefreshCw,
   Send,
@@ -24,6 +26,7 @@ import {
   useRespondToRequest,
   useSendTeamRequest,
   useTeamDetail,
+  useTeamMemberContacts,
   useTransferOwnership,
 } from './api';
 import { CreateTeamModal } from './components/CreateTeamModal';
@@ -45,10 +48,28 @@ export const TeamDetailPage: React.FC = () => {
   const [requestMessage, setRequestMessage] = useState('');
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copiedMemberId, setCopiedMemberId] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const isTeamMember =
+    detailQuery.data?.members.some((m) => m.user_id === user?.id) ?? false;
+  const contactsQuery = useTeamMemberContacts(teamId, isTeamMember);
+  const memberEmails = contactsQuery.data ?? {};
+
+  const handleCopyEmail = async (memberId: string, email: string) => {
+    try {
+      await navigator.clipboard.writeText(email);
+      setCopiedMemberId(memberId);
+      setTimeout(() => {
+        setCopiedMemberId((prev) => (prev === memberId ? null : prev));
+      }, 2000);
+    } catch {
+      // Clipboard API unavailable; mailto link still works directly.
+    }
+  };
 
   if (detailQuery.isLoading) {
     return (
@@ -456,6 +477,37 @@ export const TeamDetailPage: React.FC = () => {
                       .filter(Boolean)
                       .join(' • ')}
                   </p>
+                  {isMember && memberEmails[member.user_id] && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+                      <a
+                        href={`mailto:${memberEmails[member.user_id]}`}
+                        className="inline-flex items-center gap-1.5 font-medium text-coral-600 hover:underline dark:text-coral-400 break-all"
+                      >
+                        <Mail className="h-3.5 w-3.5 shrink-0" />
+                        <span>{memberEmails[member.user_id]}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyEmail(member.user_id, memberEmails[member.user_id])
+                        }
+                        title="Copy email"
+                        className="inline-flex items-center gap-1 rounded-lg border border-cream-300 bg-cream-50 px-2 py-0.5 text-[11px] font-semibold text-navy-700 hover:bg-cream-200 dark:border-navy-700 dark:bg-navy-900 dark:text-cream-300 dark:hover:bg-navy-800"
+                      >
+                        {copiedMemberId === member.user_id ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                   {member.profile.skills.length > 0 && (
                     <div className="flex flex-wrap gap-1 pt-1">
                       {member.profile.skills.map((skill) => (

@@ -75,6 +75,8 @@ export const TeammatesPage: React.FC = () => {
 
   // Create team & invite modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [pendingInviteStudent, setPendingInviteStudent] =
+    useState<StudentDirectoryItem | null>(null);
   const [inviteTarget, setInviteTarget] = useState<StudentDirectoryItem | null>(null);
   const [inviteTeamId, setInviteTeamId] = useState('');
   const [inviteMessage, setInviteMessage] = useState('');
@@ -213,7 +215,10 @@ export const TeammatesPage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setIsCreateModalOpen(true)}
+          onClick={() => {
+            setPendingInviteStudent(null);
+            setIsCreateModalOpen(true);
+          }}
           className="inline-flex items-center justify-center gap-2 rounded-2xl bg-coral-500 px-5 py-3 text-sm font-bold text-white shadow-soft transition hover:bg-coral-600 shrink-0"
         >
           <Plus className="h-4 w-4" />
@@ -667,9 +672,18 @@ export const TeammatesPage: React.FC = () => {
                               <span>Invite to Team</span>
                             </button>
                           ) : (
-                            <span className="text-[11px] text-navy-500 dark:text-cream-400/60">
-                              Create an open team to invite
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActionFeedback(null);
+                                setPendingInviteStudent(student);
+                                setIsCreateModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-navy-900/20 bg-cream-100 px-3.5 py-2 text-xs font-bold text-navy-900 transition hover:bg-navy-900 hover:text-cream-100 dark:border-coral-400/30 dark:bg-navy-850 dark:text-coral-300 dark:hover:bg-coral-500 dark:hover:text-navy-950"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>Create Team &amp; Invite</span>
+                            </button>
                           )}
                         </div>
                       )}
@@ -996,8 +1010,32 @@ export const TeammatesPage: React.FC = () => {
       {/* Create Team Modal */}
       <CreateTeamModal
         isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCreated={(newId) => navigate(`/teammates/${newId}`)}
+        onClose={() => {
+          setPendingInviteStudent(null);
+          setIsCreateModalOpen(false);
+        }}
+        onCreated={async (newId) => {
+          const targetStudent = pendingInviteStudent;
+          setPendingInviteStudent(null);
+          if (targetStudent) {
+            try {
+              await sendInvite.mutateAsync({
+                teamId: newId,
+                studentId: targetStudent.id,
+                message: '',
+              });
+            } catch (err: unknown) {
+              setActionFeedback({
+                type: 'error',
+                text:
+                  err instanceof Error
+                    ? `Team created, but failed to invite ${targetStudent.full_name || 'student'}: ${err.message}`
+                    : 'Team created, but failed to send invite.',
+              });
+            }
+          }
+          navigate(`/teammates/${newId}`);
+        }}
       />
 
       {/* Invite Student Modal */}

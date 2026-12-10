@@ -1864,6 +1864,13 @@ export type Database = {
           wanted_id: string
         }[]
       }
+      get_team_member_contacts: {
+        Args: { p_team_id: string }
+        Returns: {
+          email: string
+          user_id: string
+        }[]
+      }
       leave_team: { Args: { p_team_id: string }; Returns: undefined }
       remove_member: {
         Args: { p_member_id: string; p_team_id: string }

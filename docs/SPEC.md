@@ -140,7 +140,7 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
 
 ---
 
-### Phase 2: Project Teammate Finder (`0007_teammates.sql`)
+### Phase 2: Project Teammate Finder (`0007_teammates.sql`, `0008_teammates_contact.sql`)
 
 - **`public.projects`**: `id`, `owner_id -> profiles(id) DEFAULT auth.uid()`, `title` (2–120 chars), `description` (<= 1500 chars), `tech text[]`, `repo_url` (`^https?://`), `live_url` (`^https?://`), `created_at`.
   - RLS: `SELECT` all `authenticated`; `INSERT`/`UPDATE`/`DELETE` only `owner_id = auth.uid()`.
@@ -155,7 +155,7 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
   - RLS & Grants: `SELECT` visible only to `user_id = auth.uid()` or team `owner_id = auth.uid()`. `GRANT SELECT` only; zero client write grants/policies (RPC-only).
 - **Views (`security_invoker = true`)**: `public.teams_directory` and `public.students_directory` (`onboarded = true AND looking_for_team = true`, exposing zero private contact fields) for server-side 20/page `.range()` pagination and skill filtering.
 - **RPCs (`SECURITY DEFINER`, `SET search_path = public`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)**:
-  `create_team`, `send_team_request`, `send_team_invite`, `respond_to_request` (locks team `FOR UPDATE`, checks capacity, auto-cancels remaining pending requests when full), `cancel_request`, `leave_team` (requires transfer when other members exist; deletes solo team), `remove_member`, `transfer_ownership` (updates both `teams.owner_id` and `team_members.role`).
+  `create_team`, `send_team_request`, `send_team_invite`, `respond_to_request` (locks team `FOR UPDATE`, checks capacity, auto-cancels remaining pending requests when full), `cancel_request`, `leave_team` (requires transfer when other members exist; deletes solo team), `remove_member`, `transfer_ownership` (updates both `teams.owner_id` and `team_members.role`), `get_team_member_contacts(p_team_id)` *(0008, verifies caller is in `team_members` for `p_team_id` and returns only `(user_id, email)` from `profile_private` — never `phone` or non-teammate contacts)*.
 
 ---
 
@@ -231,8 +231,8 @@ Stores each student's PrepTracker progress JSON in Postgres, replacing localStor
 | `/library/placement-prep/internships` | Authenticated + Onboarded | PrepTracker Internships & Drives |
 | `/library/placement-prep/activity` | Authenticated + Onboarded | PrepTracker Daily Activity Log |
 | `/library/placement-prep/settings` | Authenticated + Onboarded | PrepTracker Backup / Export / Appearance Settings |
-| `/teammates` | Authenticated + Onboarded | Project Teammate Finder (`Teams` / `Students` / `Inbox` / `My Teams`, 20/page pagination) |
-| `/teammates/:teamId` | Authenticated + Onboarded | Team Detail (roster, join request, owner edit/remove/transfer/delete, leave) |
+| `/teammates` | Authenticated + Onboarded | Project Teammate Finder (`Teams` / `Students` with `Create Team & Invite` / `Inbox` / `My Teams`, 20/page pagination) |
+| `/teammates/:teamId` | Authenticated + Onboarded | Team Detail (roster with teammate RVCE emails for accepted members via `get_team_member_contacts`, join request, owner edit/remove/transfer/delete, leave) |
 | `/doubts` | Authenticated + Onboarded | Doubt-Solving Forum card feed (`For You` default / `All` / `My Doubts` / `My Answers` / `Unanswered`, infinite scroll 20/page, filters, Ask Doubt modal with similar doubts + PrepTracker prefill) |
 | `/doubts/:doubtId` | Authenticated + Onboarded | Doubt Detail (pinned accepted answer, 2-level threaded replies, Realtime updates, votes, accept/unaccept, signed-URL attachments, edit/soft-delete, report) |
 | `/marketplace` | Authenticated + Onboarded | Campus Marketplace (`Buy/Sell Board` / `Wanted` / `My Posts` / `My Offers`, 20/page infinite scroll, filters, post modals, lazy expiry, Show Contact reveal) |

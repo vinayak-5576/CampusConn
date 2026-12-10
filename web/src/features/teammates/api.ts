@@ -24,6 +24,7 @@ export const TEAMMATES_KEYS = {
   students: (params: StudentsQueryParams) => ['teammates', 'students', params] as const,
   myTeams: (userId: string) => ['teammates', 'my-teams', userId] as const,
   teamDetail: (teamId: string) => ['teammates', 'team', teamId] as const,
+  memberContacts: (teamId: string) => ['teammates', 'member-contacts', teamId] as const,
   inbox: (userId: string) => ['teammates', 'inbox', userId] as const,
 };
 
@@ -683,6 +684,31 @@ export function useTransferOwnership() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: TEAMMATES_KEYS.all });
+    },
+  });
+}
+
+export function useTeamMemberContacts(teamId: string | undefined, isMember: boolean) {
+  return useQuery<Record<string, string>, Error>({
+    queryKey: TEAMMATES_KEYS.memberContacts(teamId ?? ''),
+    enabled: Boolean(teamId && isMember),
+    staleTime: 60_000,
+    queryFn: async () => {
+      if (!teamId) return {};
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase.rpc('get_team_member_contacts', {
+        p_team_id: teamId,
+      });
+
+      if (error) throw new Error(error.message);
+
+      const contacts: Record<string, string> = {};
+      for (const row of data ?? []) {
+        if (row.user_id && row.email) {
+          contacts[row.user_id] = row.email;
+        }
+      }
+      return contacts;
     },
   });
 }

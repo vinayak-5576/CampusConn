@@ -25,7 +25,7 @@
 | **0** | Foundation: RVCE Google OAuth lock, profiles, onboarding, app shell, PrepTracker relocation | **Done (verified)** | Deployed & verified with `@rvce.edu.in` + Gmail rejection |
 | **1a** | Academic Library Framework: `subjects` tree, `resources`, `resource_items`, votes/bookmarks/reports, TUS PDF upload, browse/detail/edit UI | **Built, partially tested** | Initial upload hit Zod v4 `.uuid()` & HTTP 520 (fixed via hex regex + `tus-js-client`); Year 2 subjects fixed in `0005`. Full end-to-end & two-user tests still pending |
 | **1b** | PrepTracker Supabase Persistence: `prep_progress` table, debounced sync, conflict backup, guest migration, Firebase removal | **Built, untested** | `npm run build` passed; two-account sync, offline conflict restore & guest migration not manually tested yet |
-| **2** | Step 0 Privacy (`profile_private`) + Project Teammate Finder (`projects`, `teams`, `team_members`, `team_requests`, 8 RPCs, UI) | **Built, untested** | `npm run build` passed; two-user & console security tests not manually run yet |
+| **2** | Step 0 Privacy (`profile_private`) + Project Teammate Finder (`projects`, `teams`, `team_members`, `team_requests`, 8 RPCs + `0008` `get_team_member_contacts`, `Create Team & Invite` UI) | **Built, untested** | `0008_teammates_contact.sql` ready to push; `npm run build` passed; two-user & console security tests not manually run yet |
 | **3** | Doubt-Solving Forum (`0010_doubts.sql`, `doubts`, `answers`, votes, `doubt-attachments`, Realtime, unified `report_content`, placement, For You, pg_trgm) | **Built, untested** | `0010_doubts.sql` pushed & `database.ts` regenerated; two-user & console QA pending |
 | **4** | Peer-to-Peer Marketplace (`0020_marketplace.sql`: classifieds `listings`, `wanted_posts`, `offers`, `contact_reveals`, `market-images`, renewals, lazy expiry) | **Built, untested** | `0020_marketplace.sql` pushed to `gbtrynputqvrqohnykkl` & `database.ts` regenerated; two-user & console QA pending |
 | **5** | Polish, Notifications, Admin Moderation & Audits (`0030+`) | **Not started** | — |
@@ -44,8 +44,10 @@
   7. `0007_teammates.sql` — Splits `email` & `phone` into `public.profile_private`, adds `profiles.looking_for_team`, updates `handle_new_user()`, creates `projects`, `teams`, `team_members`, `team_requests`, directory views, and 8 `SECURITY DEFINER` RPCs.
   8. `0010_doubts.sql` — Creates Phase 3 doubt forum (`doubts` incl. `placement`, `answers`, `doubt_votes`, `answer_votes`, `doubt_attachments`), column-level `UPDATE` grants, protected-column triggers, `doubts_feed` & `answers_with_votes` views, `doubt-attachments` bucket, `SECURITY DEFINER` RPCs (incl. unified `report_content`), `get_for_you_feed`, `pg_trgm` + `find_similar_doubts`, and Realtime publication.
   9. `0020_marketplace.sql` — Creates Phase 4 classifieds & wanted board (`listings`, `wanted_posts`, `offers`, `contact_reveals`), column-level `UPDATE` grants, image-path & protected-column triggers, `listings_browse` / `wanted_browse` / `listing_reveals_view`, `market-images` bucket, Marketplace RPCs (profile completeness, rate limits, renewals, lazy expiry, `profile_private` reveal), and extended `report_content`.
+- **Pending Push**:
+  10. `0008_teammates_contact.sql` — Adds `SECURITY DEFINER` RPC `get_team_member_contacts(p_team_id)` so accepted members of a team (`team_members`) can read each other's RVCE `email` from `public.profile_private` (never `phone`).
 - **Next Free Migration Number**:
-  - `0008` (if patching Phases 0–2), `0011` (if patching Phase 3), `0021` (if patching Phase 4), or **`0030`** for Phase 5.
+  - `0009` (if patching Phases 0–2), `0011` (if patching Phase 3), `0021` (if patching Phase 4), or **`0030`** for Phase 5.
 
 ---
 
@@ -87,7 +89,7 @@
 ### RPCs
 - **Library (`SECURITY INVOKER`)**: `create_resource_with_items(...)`, `update_resource_with_items(...)` — enforce leaf-only `subject_id`, item count (`1..20`), `^https?://` on links, and `auth.uid()::text || '/%.pdf'` prefix on `file_path`.
 - **Teammates (`SECURITY DEFINER`, `SET search_path = public`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)**:
-  `create_team`, `send_team_request`, `send_team_invite`, `respond_to_request` (locks `teams` row `FOR UPDATE`, checks `max_size`, auto-cancels remaining pending requests when full), `cancel_request`, `leave_team` (requires `transfer_ownership` if other members exist; deletes solo team), `remove_member`, `transfer_ownership` (syncs `teams.owner_id` & `team_members.role`).
+  `create_team`, `send_team_request`, `send_team_invite`, `respond_to_request` (locks `teams` row `FOR UPDATE`, checks `max_size`, auto-cancels remaining pending requests when full), `cancel_request`, `leave_team` (requires `transfer_ownership` if other members exist; deletes solo team), `remove_member`, `transfer_ownership` (syncs `teams.owner_id` & `team_members.role`), `get_team_member_contacts(p_team_id)` *(0008, returns teammate `(user_id, email)` from `profile_private` strictly for members in `team_members`)*.
 - **Doubts & Reports (`SECURITY DEFINER`, `SET search_path = public`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)** *(0010)*:
   `create_doubt` (10/24h cap, enforces `problem_url` for placement), `create_answer` (40/24h cap, depth <= 2), `toggle_vote` (`+1`, no self-votes), `accept_answer`, `soft_delete_doubt` & `soft_delete_answer` (overwrite `[deleted]`, delete attachment rows & return paths), `report_content` (20/24h cap, `'resource' | 'doubt' | 'answer' | 'listing' | 'wanted' | 'offer'`).
 - **Doubts Discovery (`SECURITY INVOKER`, `REVOKE FROM PUBLIC, anon`, `GRANT EXECUTE TO authenticated`)** *(0010)*:
