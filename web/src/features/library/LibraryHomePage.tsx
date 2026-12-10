@@ -267,7 +267,42 @@ export const LibraryHomePage: React.FC = () => {
 
       {activeTab === 'browse' && (
         <div className="space-y-8">
-          {/* MY FOLDERS SECTION FIRST */}
+          {/* CSE -> Exams & Placement Prep Featured Entry (Top of Browse) */}
+          <div className="rounded-3xl border border-coral-300/70 bg-gradient-to-br from-navy-900 to-navy-850 p-6 sm:p-8 text-cream-100 shadow-soft-lg">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-2.5 max-w-2xl">
+                <div className="inline-flex items-center gap-2 rounded-full bg-coral-500/20 px-3 py-1 text-xs font-bold text-coral-300">
+                  <Compass className="h-3.5 w-3.5" />
+                  <span>CSE • Exams & Placement Prep</span>
+                </div>
+                <h2 className="font-serif text-2xl sm:text-3xl font-bold tracking-tight">
+                  Placement & Internship Prep Engine
+                </h2>
+                <p className="text-sm text-cream-200/80 leading-relaxed">
+                  Track your 682-problem DSA matrix, Full Stack & AI Tools roadmaps, CS Fundamentals
+                  (OS, DBMS, CN, OOP), flagship projects, and daily study logs.
+                </p>
+                <div className="pt-1 flex flex-wrap items-center gap-3 text-xs text-cream-300/80">
+                  <span className="rounded-xl bg-white/10 px-3 py-1 font-semibold">
+                    Current Readiness: <strong className="text-coral-300">{readiness}%</strong>
+                  </span>
+                  <span className="rounded-xl bg-white/10 px-3 py-1">
+                    682 DSA Problems • 4 Core Tracks
+                  </span>
+                </div>
+              </div>
+
+              <Link
+                to="/library/placement-prep"
+                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-coral-500 px-6 py-3.5 text-sm font-bold text-white shadow-soft transition hover:bg-coral-600 shrink-0"
+              >
+                <span>Open Placement Prep</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
+          </div>
+
+          {/* MY FOLDERS SECTION */}
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -408,41 +443,6 @@ export const LibraryHomePage: React.FC = () => {
               </div>
             )}
           </section>
-
-          {/* CSE -> Exams & Placement Prep Featured Entry (Preserved) */}
-          <div className="rounded-3xl border border-coral-300/70 bg-gradient-to-br from-navy-900 to-navy-850 p-6 sm:p-8 text-cream-100 shadow-soft-lg">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="space-y-2.5 max-w-2xl">
-                <div className="inline-flex items-center gap-2 rounded-full bg-coral-500/20 px-3 py-1 text-xs font-bold text-coral-300">
-                  <Compass className="h-3.5 w-3.5" />
-                  <span>CSE • Exams & Placement Prep</span>
-                </div>
-                <h2 className="font-serif text-2xl sm:text-3xl font-bold tracking-tight">
-                  Placement & Internship Prep Engine
-                </h2>
-                <p className="text-sm text-cream-200/80 leading-relaxed">
-                  Track your 682-problem DSA matrix, Full Stack & AI Tools roadmaps, CS Fundamentals
-                  (OS, DBMS, CN, OOP), flagship projects, and daily study logs.
-                </p>
-                <div className="pt-1 flex flex-wrap items-center gap-3 text-xs text-cream-300/80">
-                  <span className="rounded-xl bg-white/10 px-3 py-1 font-semibold">
-                    Current Readiness: <strong className="text-coral-300">{readiness}%</strong>
-                  </span>
-                  <span className="rounded-xl bg-white/10 px-3 py-1">
-                    682 DSA Problems • 4 Core Tracks
-                  </span>
-                </div>
-              </div>
-
-              <Link
-                to="/library/placement-prep"
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-coral-500 px-6 py-3.5 text-sm font-bold text-white shadow-soft transition hover:bg-coral-600 shrink-0"
-              >
-                <span>Open Placement Prep</span>
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
         </div>
       )}
 
